@@ -14,7 +14,7 @@ import android.util.Log
 /**
  * The binding to com.syu.ms, FYT's MCU service, read only (see [MsProtocol]): the sound channel,
  * the radio's station and the phone's BT song. A hand-written client like the FYT Launcher Mod's
- * com.syu.remote.RemoteTools, limited to the codes this app needs.
+ * com.syu.remote.RemoteTools, limited to the [modules] and codes this app needs.
  *
  * Rules:
  * - Every binder call goes out on [worker]. Updates arrive on binder threads and are handed to the
@@ -31,6 +31,7 @@ import android.util.Log
 internal class MsToolkitClient(
     private val app: Context,
     private val worker: Handler,
+    private val modules: List<Int>,
     private val listener: Listener,
 ) : ServiceConnection {
 
@@ -40,8 +41,7 @@ internal class MsToolkitClient(
         fun onGone()
     }
 
-    private val modules = intArrayOf(MsProtocol.MODULE_MAIN, MsProtocol.MODULE_RADIO, MsProtocol.MODULE_BT)
-    private val stubs: Map<Int, ModuleCallback> = modules.toList().associateWith { ModuleCallback(it) }
+    private val stubs: Map<Int, ModuleCallback> = modules.associateWith { ModuleCallback(it) }
 
     @Volatile
     private var stopped = false

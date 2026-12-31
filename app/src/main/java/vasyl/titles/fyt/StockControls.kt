@@ -4,7 +4,8 @@ package vasyl.titles.fyt
 enum class StockAction { PLAY_PAUSE, NEXT, PREVIOUS }
 
 /**
- * Which command a widget button sends to a stock source of the FYT 7870. Free of android.* and unit
+ * Which command a widget button sends to a stock source read directly: the FYT 7870's, and the radio
+ * of the other FYT units, which com.syu.ms takes the same commands for. Free of android.* and unit
  * tested. The commands are those of the FYT Launcher Mod (com.fyt.car.SyuMediaClient.control).
  *
  * Rules:

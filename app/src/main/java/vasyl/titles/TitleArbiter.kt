@@ -3,8 +3,8 @@ package vasyl.titles
 import android.media.session.PlaybackState
 
 /**
- * Decides what the titles do with the FYT player (com.syu.music, a launcher's relay, the 7870's
- * stock sources) next to the media sessions. Free of android.* apart from PlaybackState's int
+ * Decides what the titles do with the FYT player (com.syu.music, a launcher's relay, the stock
+ * sources read directly) next to the media sessions. Free of android.* apart from PlaybackState's int
  * constants, and unit tested; [NotificationListener] carries out the [Action]s in their order.
  *
  * Rules:
@@ -12,9 +12,10 @@ import android.media.session.PlaybackState
  *   track the titles cannot resolve when it does not play, or a removal. The session's title stays
  *   when the session plays.
  * - The FYT player has priority when it STARTS playing: the session that plays is paused once
- *   ([Action.PAUSE_OTHER]). Not for the 7870's stock sources (only read; com.syu.media handles
- *   the audio focus itself), and not within the window after a session took the screen
- *   ([fytAllowed] false), where the FYT player's late "playing" is dropped altogether.
+ *   ([Action.PAUSE_OTHER]). Not for the stock sources read directly (com.syu.media handles the
+ *   audio focus itself, the radio and BT are switched by the MCU), and not within the window after
+ *   a session took the screen ([fytAllowed] false), where the FYT player's late "playing" is
+ *   dropped altogether.
  * - The same title with another artist (the radio's RDS text, a phone that sends the artist after
  *   the title) is shown again in place: nothing is hidden, paused or checked for it.
  * - An update that brings another track and "paused" together (the end of a playlist) still takes
@@ -83,20 +84,20 @@ class TitleArbiter {
      * The FYT update's track is resolved.
      *
      * @param sameTrackShown the title on screen is this track's (its title or file name)
-     * @param is7870Stock the update came from a 7870 stock source
+     * @param isDirectStock the update came from a stock source this app reads itself
      * @param controllerState the attached session's play state, null without one
      * @param otherArtist the title on screen is this track's, its artist is not any more
      */
     fun onFytResolved(
         sameTrackShown: Boolean,
-        is7870Stock: Boolean,
+        isDirectStock: Boolean,
         controllerState: Int?,
         otherArtist: Boolean = false,
     ): List<Action> {
         val actions = ArrayList<Action>(5)
         if (startPending && fytPlaying) {
             startPending = false
-            if (fytAllowed && !is7870Stock) actions += Action.PAUSE_OTHER
+            if (fytAllowed && !isDirectStock) actions += Action.PAUSE_OTHER
         }
         val wasShown = fytShown
         if (!sameTrackShown) fytShown = false
@@ -108,7 +109,7 @@ class TitleArbiter {
             }
             actions += Action.WIDGET_PLAYING
             actions += Action.SHOW_FYT
-            if (!is7870Stock) actions += Action.CHECK_SILENCE
+            if (!isDirectStock) actions += Action.CHECK_SILENCE
         } else if (fytPlaying && fytShown && fytAllowed && otherArtist) {
             actions += Action.SHOW_FYT
         }

@@ -27,24 +27,27 @@ enum class FytOrigin {
     /** BT audio from com.syu.ms (7870). */
     MEDIA_BT,
 
-    /** FM / AM radio from com.syu.ms (7870). */
+    /** FM / AM radio from com.syu.ms (every FYT unit, see [vasyl.titles.fyt.RadioSettings]). */
     RADIO;
 
     /**
-     * A stock source of the FYT 7870: its title and artist come with the update, and its path may
-     * be a stream, a key or a file this app cannot read, so no file has to be read for it.
+     * A stock source this app reads itself: its title and artist come with the update, and its
+     * path may be a stream, a key or a file this app cannot read, so no file has to be read for it.
      */
-    val is7870Stock: Boolean
-        get() = this == MEDIA_MUSIC || this == MEDIA_ONLINE || this == MEDIA_BT || this == RADIO
+    val isDirectStock: Boolean
+        get() = this in DIRECT_STOCK
 
     companion object {
-        val STOCK_7870: Set<FytOrigin> = setOf(MEDIA_MUSIC, MEDIA_ONLINE, MEDIA_BT, RADIO)
+        val DIRECT_STOCK: Set<FytOrigin> = setOf(MEDIA_MUSIC, MEDIA_ONLINE, MEDIA_BT, RADIO)
+
+        /** com.syu.music, and a launcher's copy of what it sent. */
+        val SYU_MUSIC_PLAYER: Set<FytOrigin> = setOf(SYU_MUSIC, LAUNCHER_RELAY)
     }
 }
 
 /**
- * One update from an FYT stock source: com.syu.music as delivered to [MusicService], or (on the
- * FYT 7870) a com.syu.media player, BT audio or the radio.
+ * One update from an FYT stock source: com.syu.music as delivered to [MusicService], the radio, or
+ * (on the FYT 7870) a com.syu.media player or BT audio.
  */
 data class FytTrack(
     val playing: Boolean,
@@ -56,11 +59,16 @@ data class FytTrack(
     val positionMs: Long,
     val origin: FytOrigin = FytOrigin.SYU_MUSIC,
     val receivedAt: Long = SystemClock.elapsedRealtime(),
+    /** The radio only: what the station says is on air, "" for nothing ([artist] may be its frequency then). */
+    val radioText: String = "",
+    /** Internet radio only: the name of the station's picture, "" for none. */
+    val icon: String = "",
 ) {
     /** Same player state; position, origin and arrival time are ignored. */
     fun sameState(other: FytTrack): Boolean =
         playing == other.playing && title == other.title && artist == other.artist &&
-            album == other.album && path == other.path && durationMs == other.durationMs
+            album == other.album && path == other.path && durationMs == other.durationMs &&
+            radioText == other.radioText && icon == other.icon
 }
 
 /**
@@ -77,12 +85,19 @@ internal fun isRepeatedUpdate(previous: FytTrack?, next: FytTrack, windowMs: Lon
  * Replaces the implicit "titlesReceiver" / "removeReceiver" broadcasts, which were delivered to an
  * EXPORTED receiver: any installed app could spoof track data or crash the listener with a broadcast
  * without extras. Both components live in the same process, so a flow is cheaper and private.
+ *
+ * Rule: while the radio (or another source read directly) plays, com.syu.music's updates are
+ * dropped. On the FYT 7862 both arrive: the MCU's sound channel says the radio is what is heard,
+ * and com.syu.music goes on with a last "playing" or its "stopped" meanwhile.
  */
 object FytPlayerBus {
 
     sealed interface Event {
         data class Data(val track: FytTrack) : Event
         data object Remove : Event
+
+        /** The picture of the last track is there now, or is another one. */
+        data object Cover : Event
     }
 
     private val _events = MutableSharedFlow<Event>(
@@ -110,6 +125,7 @@ object FytPlayerBus {
      * differs) is not emitted again; [last] is refreshed either way.
      */
     fun publish(track: FytTrack) {
+        if (!track.origin.isDirectStock && _last.value?.let { it.playing && it.origin.isDirectStock } == true) return
         _last.value = track
         val duplicate = synchronized(this) {
             val isDuplicate = isRepeatedUpdate(lastEmitted, track, DUPLICATE_WINDOW_MS)
@@ -128,5 +144,10 @@ object FytPlayerBus {
         synchronized(this) { lastEmitted = null }
         _last.update { it?.copy(playing = false) }
         _events.tryEmit(Event.Remove)
+    }
+
+    /** The picture of [origin]'s track changed while its title stayed. */
+    fun publishCover(origin: FytOrigin) {
+        if (_last.value?.origin == origin) _events.tryEmit(Event.Cover)
     }
 }

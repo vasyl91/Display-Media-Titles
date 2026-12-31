@@ -71,6 +71,13 @@
     <string name="autostart_app_summary">For FYT devices - use built in system autostart option</string>
     <string name="display_artist">Display artist:</string>
     <string name="display_titles">Display titles:</string>
+    <string name="radio">Show the radio:</string>
+    <string name="radio_summary">The station of the FM / AM radio of this unit, in the title and in the widgets.</string>
+    <string name="radio_station">Station name beside the track:</string>
+    <string name="radio_station_summary">When the station says what is on air, the title shows the track and the station: its name, or its frequency without one. Without a track the station is always shown.</string>
+    <string name="radio_station_details">Tap to change the order</string>
+    <string name="radio_station_track">Track details</string>
+    <string name="radio_station_name">Station name</string>
     <string name="exclude_for_widget">Exclude for widget:</string>
     <string name="exclude_summary">Excluded apps won\'t affect the widget</string>
     <string name="exclude_button">Exclude apps</string>

@@ -1,6 +1,7 @@
 package vasyl.titles.fyt
 
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Radio frequencies as com.syu.ms reports them (radio module, code 1): FM in units of 10 kHz
@@ -19,4 +20,13 @@ object StockFreq {
 
     /** "FM 101.50 MHz" / "AM 1008 kHz". */
     fun titleWithUnit(freq: Int): String = title(freq) + if (isFm(freq)) " MHz" else " kHz"
+
+    /**
+     * Whether a frequency as a file writes it ("101.5", "101.50", "101,5", "1008") is [freq].
+     * Compared as numbers, as the users' files are not all written alike.
+     */
+    fun isSame(written: String?, freq: Int): Boolean {
+        val value = written?.trim()?.replace(',', '.')?.toDoubleOrNull() ?: return false
+        return if (isFm(freq)) abs(value - freq / 100.0) < 0.005 else abs(value - freq) < 0.5
+    }
 }

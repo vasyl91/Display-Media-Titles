@@ -6,9 +6,12 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import vasyl.titles.FytOrigin
 import vasyl.titles.FytPlayerBus
-import vasyl.titles.FytTrack
+import vasyl.titles.excludeapps.AppScope
+import java.io.File
 
 /**
  * The stock sources of the FYT 7870 as one source of FYT tracks for [FytPlayerBus]: com.syu.media's
@@ -25,8 +28,11 @@ import vasyl.titles.FytTrack
  * - BT and the radio report title, artist and name in separate updates: they are published
  *   [DEBOUNCE_MS] after the first of a burst, so an old artist is not shown with a new title.
  * - The name of a station without RDS comes from [StationNames], asked while the radio is shown.
- * - A track is published when it changed, and once a second while it plays: after another app had
- *   the screen, the titles take an FYT source back only from its repeated "playing".
+ * - With "Show the radio" off ([radioShown]) the radio has nothing to show: what was shown before
+ *   it goes, as the radio is what is heard.
+ * - The cover of the phone's song is a file FYT's Bluetooth app writes ([BtCoverTimes]); it is
+ *   kept for the widgets ([btCover]), which hear of it through the bus.
+ * - When and how often a track goes to the bus is [StockPublisher]'s.
  * - Everything runs on one thread of its own; the bus is fed on the main thread.
  * - [control] sends a widget button to the source whose track the widget shows; nothing is started
  *   without a press, and a source that is not running is not brought up.
@@ -37,10 +43,22 @@ object Stock7870Source {
 
     private const val TAG = "DmtStock7870"
     private const val DEBOUNCE_MS = 300L
-    private const val REPEAT_MS = 1000L
 
     @Volatile
     private var run: Run? = null
+
+    /** "Show the radio" ([RadioSettings]); a change is applied at once. */
+    @Volatile
+    var radioShown = true
+        set(value) {
+            if (field == value) return
+            field = value
+            run?.reevaluate()
+        }
+
+    /** The cover of the phone's song now playing, the bytes of an image file; null for none (yet). */
+    val btCover: ByteArray?
+        get() = run?.btCover
 
     /** Starts reading the 7870's stock sources; a no-op while it runs. Main thread. */
     fun start(context: Context) {
@@ -77,14 +95,23 @@ object Stock7870Source {
         private val players = PlayerListener()
         private val music = SyuMediaClient(app, StockKind.MEDIA_MUSIC, SyuMediaProtocol.ACTION_MUSIC, worker, players)
         private val online = SyuMediaClient(app, StockKind.MEDIA_ONLINE, SyuMediaProtocol.ACTION_ONLINE, worker, players)
-        private val ms = MsToolkitClient(app, worker, MsListener())
-        private val stationNames = StationNames(app, worker) { freq, name ->
+        private val ms = MsToolkitClient(
+            app, worker, listOf(MsProtocol.MODULE_MAIN, MsProtocol.MODULE_RADIO, MsProtocol.MODULE_BT), MsListener(),
+        )
+        private val stationNames = StationNames(app, worker, Stations.of(app, is7870 = true)) { freq, name ->
             val named = radio.withKeptName(freq, name)
             if (named != radio) {
                 radio = named
                 if (arbiter.shown == StockKind.RADIO) publishOverlaySoon()
+            } else if (arbiter.shown == StockKind.RADIO) {
+                main.post { FytPlayerBus.publishCover(FytOrigin.RADIO) } // it may have a logo now
             }
         }
+        private val publisher = StockPublisher(TAG, worker, FytOrigin.DIRECT_STOCK, ::evaluate)
+
+        @Volatile
+        var btCover: ByteArray? = null
+            private set
 
         // worker thread only
         private val arbiter = Stock7870Arbiter()
@@ -92,11 +119,11 @@ object Stock7870Source {
         private val lastSong = HashMap<StockKind, SyuMediaSong>()
         private var radio = RadioState()
         private var bt = BtState()
-        private var published: FytTrack? = null
-        private var publishedAtMs = 0L
+        private val btTimes = BtCoverTimes()
+        private var btCoverPath = ""
+        private var btSong = 0
         private var overlayPending = false
         private val overlayPublish = Runnable { overlayPending = false; evaluate() }
-        private val repeat = Runnable { evaluate() }
 
         fun start() {
             Log.i(TAG, "reading the FYT 7870's stock sources")
@@ -111,14 +138,14 @@ object Stock7870Source {
             ms.stop()
             worker.post {
                 stationNames.stop()
-                worker.removeCallbacks(repeat)
                 worker.removeCallbacks(overlayPublish)
-                if (published != null) {
-                    published = null
-                    main.post { FytPlayerBus.publishRemove(FytOrigin.STOCK_7870) }
-                }
+                publisher.stop()
             }
             thread.quitSafely()
+        }
+
+        fun reevaluate() {
+            worker.post { evaluate() }
         }
 
         fun control(origin: FytOrigin, action: StockAction, onResult: (Boolean) -> Unit) {
@@ -157,29 +184,37 @@ object Stock7870Source {
                     lastSong[kind]?.let { StockTracks.player(kind, it, read.playing, read.progressMs, read.sampledAtMs) }
                 }
                 StockKind.MEDIA_BT -> StockTracks.bt(bt, arbiter.channel, now)
-                StockKind.RADIO -> StockTracks.radio(radio, arbiter.channel, now)
+                StockKind.RADIO ->
+                    if (radioShown) StockTracks.radio(radio, arbiter.channel, now) else null
             }
-            worker.removeCallbacks(repeat)
-            if (track == null) {
-                if (published != null) {
-                    published = null
-                    Log.d(TAG, "${arbiter.shown}: nothing to show")
-                    main.post { FytPlayerBus.publishRemove(FytOrigin.STOCK_7870) }
+            publisher.show(track)
+        }
+
+        /** The phone's song may be another one: its cover is not there yet, see [BtCoverTimes]. */
+        private fun onBtTitle(title: String?) {
+            if (!btTimes.onTitle(title, SystemClock.elapsedRealtime())) return
+            btCover = null
+            val song = ++btSong
+            for (delay in BtCoverTimes.READ_DELAYS_MS) worker.postDelayed({ readBtCover(song) }, delay)
+        }
+
+        /** Reads the cover's file on another thread and keeps it if it is [song]'s. Worker thread. */
+        private fun readBtCover(song: Int) {
+            val path = btCoverPath
+            if (path.isEmpty() || song != btSong) return
+            AppScope.launch(Dispatchers.IO) {
+                val file = File(path)
+                val modified = file.lastModified()
+                val bytes = Stations.read(file)
+                worker.post {
+                    if (song != btSong || bytes == null || bytes.contentEquals(btCover)) return@post
+                    val fresh = btTimes.isFresh(modified, System.currentTimeMillis(), SystemClock.elapsedRealtime())
+                    Log.d(TAG, "BT cover $path, modified $modified: ${if (fresh) "this song's" else "an earlier song's"}")
+                    if (!fresh) return@post
+                    btCover = bytes
+                    main.post { FytPlayerBus.publishCover(FytOrigin.MEDIA_BT) }
                 }
-                return
             }
-            val previous = published
-            val changed = previous == null || previous.origin != track.origin || !previous.sameState(track)
-            if (changed || (track.playing && now - publishedAtMs >= REPEAT_MS)) {
-                // A repeat is sent with the time it is sent, at least REPEAT_MS after the one
-                // before, so FytPlayerBus does not take it for a duplicate.
-                val toSend = if (changed) track else track.copy(receivedAt = now)
-                if (changed) Log.d(TAG, "${arbiter.shown}: ${if (track.playing) "playing" else "paused"} '${track.title}'")
-                published = toSend
-                publishedAtMs = now
-                main.post { FytPlayerBus.publish(toSend) }
-            }
-            if (track.playing) worker.postDelayed(repeat, REPEAT_MS)
         }
 
         private fun publishOverlaySoon() {
@@ -232,7 +267,14 @@ object Stock7870Source {
                             MsProtocol.BT_PLAY_STATE -> bt.copy(phonePlaying = int == 1)
                             else -> bt
                         }
-                        if (arbiter.shown == StockKind.MEDIA_BT) publishOverlaySoon()
+                        when (code) {
+                            MsProtocol.BT_TITLE -> onBtTitle(str)
+                            MsProtocol.BT_COVER -> {
+                                btCoverPath = str
+                                readBtCover(btSong)
+                            }
+                        }
+                        if (code != MsProtocol.BT_COVER && arbiter.shown == StockKind.MEDIA_BT) publishOverlaySoon()
                     }
                 }
             }

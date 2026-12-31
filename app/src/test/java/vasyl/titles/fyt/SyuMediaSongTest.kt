@@ -27,19 +27,25 @@ class SyuMediaSongTest {
     }
 
     @Test
-    fun aRadioSourceTailIsIgnored() {
+    fun aRadioSourceHasItsPictureAtTheEnd() {
         val s = SyuMediaSong.read(
             song(1, "Radio One", "", "", "", "http://stream.example/one", 0, "Pop", "PL", "", "", "icon_one")
         )!!
         assertEquals("Radio One", s.title)
         assertEquals("http://stream.example/one", s.path)
         assertEquals(0L, s.durationMs)
+        assertEquals("icon_one", s.icon)
+        assertEquals("", SyuMediaSong.read(song())!!.icon)
+        assertEquals("", SyuMediaSong.read(song(1, "Radio One", "", "", "", "http://a.b/c", 0, "Pop", "PL"))!!.icon)
     }
 
     @Test
-    fun withoutATitleTagTheDisplayNameIsTheTitle() {
-        assertEquals("Song.mp3", SyuMediaSong.read(song(title = ""))!!.title)
-        assertEquals("Song.mp3", SyuMediaSong.read(song(title = null))!!.title)
+    fun withoutATitleTagTheFileNameIsTheTitle() {
+        for (title in listOf("", null, "unknown", "<unknown>")) {
+            assertEquals("Song", SyuMediaSong.read(song(title = title))!!.title)
+        }
+        val stream = song(title = "", displayName = "Radio One", path = "http://stream.example/one")
+        assertEquals("Radio One", SyuMediaSong.read(stream)!!.title)
     }
 
     @Test

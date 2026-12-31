@@ -150,7 +150,7 @@ class MusicService : Service() {
             if (!isMusicPlaying(context)) return@launch
             // The first state sent by the player after it starts is "false": confirm it before removing.
             delay(REMOVE_CONFIRM_DELAY_MS)
-            if (!state) FytPlayerBus.publishRemove()
+            if (!state) FytPlayerBus.publishRemove(FytOrigin.SYU_MUSIC_PLAYER)
         }
     }
 }

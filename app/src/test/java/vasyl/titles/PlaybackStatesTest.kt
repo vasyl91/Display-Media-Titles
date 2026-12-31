@@ -2,6 +2,8 @@ package vasyl.titles
 
 import android.media.session.PlaybackState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import vasyl.titles.PlaybackStates.Kind
 
@@ -32,6 +34,14 @@ class PlaybackStatesTest {
         )) {
             assertEquals("state $state", Kind.TRANSITIONAL, PlaybackStates.classify(state))
         }
+    }
+
+    @Test
+    fun aPressPausesWhatPlaysOrIsOnTheWay() {
+        assertTrue(PlaybackStates.isActive(PlaybackState.STATE_PLAYING))
+        assertTrue(PlaybackStates.isActive(PlaybackState.STATE_BUFFERING))
+        assertFalse(PlaybackStates.isActive(PlaybackState.STATE_PAUSED))
+        assertFalse(PlaybackStates.isActive(null))
     }
 
     @Test

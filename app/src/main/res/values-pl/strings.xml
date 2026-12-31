@@ -54,6 +54,13 @@
     <string name="autostart">Autostart:</string>
     <string name="display_artist">Wyświetlaj artystę:</string>
     <string name="display_titles">Wyświetlaj tytuły:</string>
+    <string name="radio">Pokazuj radio:</string>
+    <string name="radio_summary">Stacja radia FM / AM tego urządzenia, w tytule i w widżetach.</string>
+    <string name="radio_station">Nazwa stacji obok utworu:</string>
+    <string name="radio_station_summary">Gdy stacja podaje, co jest nadawane, tytuł pokazuje utwór i stację: jej nazwę, a w razie braku nazwy częstotliwość. Bez utworu stacja jest pokazywana zawsze.</string>
+    <string name="radio_station_details">Dotknij, aby zmienić kolejność</string>
+    <string name="radio_station_track">Metadane utworu</string>
+    <string name="radio_station_name">Nazwa stacji</string>
 
     <string name="song_str">%1$s</string>   
     <string name="artist_and_song_str">%1$s - %2$s</string>

@@ -4,7 +4,7 @@ import vasyl.titles.FytOrigin
 import vasyl.titles.FytTrack
 
 /**
- * Builds the [FytTrack] of a stock source of the FYT 7870. Free of android.* (apart from
+ * Builds the [FytTrack] of a stock source that is read directly. Free of android.* (apart from
  * FytTrack's default arrival time, which is always given here) and unit tested.
  *
  * Rule: no track without a title. A source without one (no track loaded, BT without metadata,
@@ -25,12 +25,16 @@ object StockTracks {
             positionMs = progressMs.coerceAtLeast(0),
             origin = originOf(kind),
             receivedAt = atMs,
+            icon = song.icon,
         )
     }
 
     fun radio(state: RadioState, channel: Int, atMs: Long): FytTrack? {
         val title = state.title ?: return null
-        return FytTrack(state.isPlaying(channel), title, state.artist, "", state.key, 0L, 0L, FytOrigin.RADIO, atMs)
+        return FytTrack(
+            state.isPlaying(channel), title, state.artist, "", state.key, 0L, 0L, FytOrigin.RADIO, atMs,
+            radioText = state.radioText,
+        )
     }
 
     fun bt(state: BtState, channel: Int, atMs: Long): FytTrack? {

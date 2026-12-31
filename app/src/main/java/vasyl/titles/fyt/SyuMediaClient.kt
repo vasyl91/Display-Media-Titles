@@ -42,8 +42,11 @@ private class ParcelAdapter(private val parcel: Parcel) : ParcelReader {
  *   belong to each other. While the player plays it is read once a second, which also makes up
  *   for a callback that got lost.
  * - When the service goes away (disconnected, binding died) [Listener.onGone] says so: the caller
- *   removes what was shown, as nothing plays any more. A binding that died is made again after
- *   [REBIND_MS].
+ *   removes what was shown, as nothing plays any more.
+ * - A binding that died is made again after [REBIND_MS]: a service destroyed with its last page may
+ *   be back with the next one within a second, and its first track waits for the binding, which
+ *   costs nothing while the service is away. While the package cannot be bound, as in the middle
+ *   of its update, it is asked again every [REBIND_RETRY_MS], [REBIND_TRIES] times.
  * - A read whose play state could not be had is no read: "not playing" would take the title off
  *   a track that plays. It is tried again a second later if the player last played.
  * - [control] sends a widget button to the player (see [StockControls]); without a connection it
@@ -76,7 +79,9 @@ internal class SyuMediaClient(
 
     /** Binds the service; any thread. */
     fun start() {
-        worker.post { bind() }
+        worker.post {
+            if (!stopped && !tryBind()) Log.i(TAG, "$kind: ${SyuMediaProtocol.PACKAGE} has no $action")
+        }
     }
 
     /**
@@ -131,20 +136,20 @@ internal class SyuMediaClient(
         if (!stopped) worker.post { refresh() }
     }
 
-    private fun bind() {
-        if (stopped) return
+    private fun rebind(triesLeft: Int) {
+        if (stopped || tryBind() || triesLeft <= 0) return
+        worker.postDelayed({ rebind(triesLeft - 1) }, REBIND_RETRY_MS)
+    }
+
+    private fun tryBind(): Boolean {
         val bound = try {
             app.bindService(Intent(action).setPackage(SyuMediaProtocol.PACKAGE), this, 0)
         } catch (e: RuntimeException) { // SecurityException
             Log.w(TAG, "$kind: bindService failed", e)
             false
         }
-        if (bound) {
-            Log.d(TAG, "$kind: bound $action")
-        } else {
-            Log.i(TAG, "$kind: ${SyuMediaProtocol.PACKAGE} has no $action")
-            unbindQuietly()
-        }
+        if (bound) Log.d(TAG, "$kind: bound $action") else unbindQuietly()
+        return bound
     }
 
     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -169,7 +174,7 @@ internal class SyuMediaClient(
         worker.post {
             dropPlayer()
             unbindQuietly()
-            if (!stopped) worker.postDelayed({ bind() }, REBIND_MS)
+            if (!stopped) worker.postDelayed({ rebind(REBIND_TRIES) }, REBIND_MS)
         }
     }
 
@@ -285,6 +290,8 @@ internal class SyuMediaClient(
 
         /** com.syu.music sends an update every second while it plays; this keeps that pace. */
         const val TICK_MS = 1000L
-        const val REBIND_MS = 5000L
+        const val REBIND_MS = 500L
+        const val REBIND_RETRY_MS = 5000L
+        const val REBIND_TRIES = 12
     }
 }

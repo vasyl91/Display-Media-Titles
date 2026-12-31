@@ -14,7 +14,7 @@ package vasyl.titles.fyt
  * its own. On the FYT 7870 a module sends every update to every registered callback whatever code
  * it was registered for, so the codes are filtered on arrival.
  *
- * This app only reads: it never sends a cmd.
+ * The only commands this app sends are those of the widgets' buttons ([StockControls]).
  */
 object MsProtocol {
 
@@ -55,6 +55,9 @@ object MsProtocol {
     const val BT_ARTIST = 1
     const val BT_ALBUM = 26
 
+    /** BT module, the 7870 only: the path of the cover of the phone's song, strs[0]; see [BtCoverTimes]. */
+    const val BT_COVER = 51
+
     /** BT module: the phone's play state, ints[0] == 1 while it plays. */
     const val BT_PLAY_STATE = 13
 
@@ -82,5 +85,5 @@ object MsProtocol {
     /** The codes registered per module. */
     val MAIN_CODES = intArrayOf(MAIN_APP_ID)
     val RADIO_CODES = intArrayOf(RADIO_FREQ, RADIO_TEXT, RADIO_PS)
-    val BT_CODES = intArrayOf(BT_TITLE, BT_ARTIST, BT_PLAY_STATE, BT_ALBUM)
+    val BT_CODES = intArrayOf(BT_TITLE, BT_ARTIST, BT_PLAY_STATE, BT_ALBUM, BT_COVER)
 }

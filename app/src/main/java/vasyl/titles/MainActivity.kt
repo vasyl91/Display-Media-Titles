@@ -45,10 +45,12 @@ import vasyl.titles.colorpicker.ColorPicker
 import vasyl.titles.colorpicker.ColorPickerCallback
 import vasyl.titles.color.ScreenReader
 import vasyl.titles.excludeapps.ExcludeAppsDialog
+import vasyl.titles.fyt.RadioSettings
 import vasyl.titles.helpers.CustomFont
 import vasyl.titles.helpers.InputFilterMinMax
 import vasyl.titles.overlay.OverlayPlacementActivity
 import vasyl.titles.overlay.OverlayStyle
+import vasyl.titles.overlay.StationPlaceDialog
 import vasyl.titles.privileged.PrivilegedGrants
 import vasyl.titles.privileged.PrivilegedHelperInfoDialog
 import vasyl.titles.privileged.PrivilegedShell
@@ -141,6 +143,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var mPrivilegedHelper: CheckBox
     private lateinit var mDisplayArtist: CheckBox
     private lateinit var mDisplayTitles: CheckBox
+    private lateinit var mRadio: CheckBox
+    private lateinit var mRadioStation: CheckBox
     private lateinit var mExcludeForWidget: CheckBox
     private lateinit var mExcludeForWidgetSummary: TextView
 
@@ -187,6 +191,7 @@ class MainActivity : AppCompatActivity() {
     private var bgColorPicker: WeakReference<ColorPicker>? = null
     private var excludeAppsDialog: WeakReference<ExcludeAppsDialog>? = null
     private var privilegedHelperInfo: WeakReference<PrivilegedHelperInfoDialog>? = null
+    private var stationPlaceDialog: WeakReference<StationPlaceDialog>? = null
 
     /** Storage access is only needed for the FYT integration, i.e. not by the "standard" flavor. */
     private val storageRequired = BuildConfig.SYSTEM_BUILD
@@ -407,6 +412,15 @@ class MainActivity : AppCompatActivity() {
         // Display titles
         mDisplayTitles = findViewById(R.id.display_titles_box)
         mDisplayTitles.isChecked = displayTitles
+
+        // The radio and its station: on the units that have a radio the app can read
+        val radioRows = if (RadioSettings.isOffered()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.radio_row).visibility = radioRows
+        findViewById<View>(R.id.radio_station_row).visibility = radioRows
+        mRadio = findViewById(R.id.radio_box)
+        mRadio.isChecked = RadioSettings.isShown(this)
+        mRadioStation = findViewById(R.id.radio_station_box)
+        mRadioStation.isChecked = RadioSettings.isStationBeside(settings)
 
         // Exclude for widget
         mExcludeForWidget = findViewById(R.id.exclude_for_widget_box)
@@ -1238,6 +1252,28 @@ class MainActivity : AppCompatActivity() {
         applyDisplaySettings()
     }
 
+    fun setRadio(v: View?) {
+        settings.edit { putBoolean(RadioSettings.PREF_SHOWN, mRadio.isChecked) }
+        NotificationListener.onRadioSettingChanged()
+    }
+
+    fun setRadioStation(v: View?) {
+        settings.edit { putBoolean(RadioSettings.PREF_STATION, mRadioStation.isChecked) }
+        applyDisplaySettings()
+    }
+
+    /** A tap on the text: the order of the track and the station. Turns the option on first. */
+    fun showStationPlaceDialog(v: View?) {
+        if (!mRadioStation.isChecked) {
+            mRadioStation.isChecked = true
+            setRadioStation(null)
+        }
+        if (stationPlaceDialog?.get()?.isAdded == true || !canShowDialog()) return
+        val dialog = StationPlaceDialog()
+        stationPlaceDialog = WeakReference(dialog)
+        dialog.show(supportFragmentManager, StationPlaceDialog.TAG)
+    }
+
     fun setExcludeForWidget(v: View?) {
         excludeForWidget = mExcludeForWidget.isChecked
         settings.edit { putBoolean("exclude_box", excludeForWidget) }
@@ -1278,6 +1314,8 @@ class MainActivity : AppCompatActivity() {
         bgColorPicker = null
         privilegedHelperInfo?.get()?.dismissSafely(executePending = false)
         privilegedHelperInfo = null
+        stationPlaceDialog?.get()?.dismissSafely(executePending = false)
+        stationPlaceDialog = null
     }
 
     /** DialogFragment.show() throws after onSaveInstanceState. */

@@ -34,4 +34,11 @@ object PlaybackStates {
         PlaybackState.STATE_REWINDING -> Kind.TRANSITIONAL
         else -> Kind.UNKNOWN
     }
+
+    /**
+     * Whether a press of play / pause has to pause: the session plays, or is on its way to it. A
+     * player that still buffers was told to play again otherwise (the FYT Launcher Mod's
+     * MediaWidgetState).
+     */
+    fun isActive(state: Int?): Boolean = classify(state).let { it == Kind.PLAYING || it == Kind.TRANSITIONAL }
 }

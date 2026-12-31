@@ -46,7 +46,7 @@ class SyuMusicSilenceTest {
 
     @Test
     fun the7870StockSourcesAreNeverWatched() {
-        for (origin in FytOrigin.STOCK_7870) {
+        for (origin in FytOrigin.DIRECT_STOCK) {
             assertEquals(origin.name, Verdict.NOT_WATCHED, SyuMusicSilence.check(track(origin = origin), true, 1_100L, false))
         }
     }

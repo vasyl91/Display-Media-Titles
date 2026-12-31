@@ -2,6 +2,7 @@ package vasyl.titles.widget
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.util.Log
 import androidx.datastore.preferences.core.edit
 import androidx.glance.appwidget.updateAll
@@ -34,7 +35,18 @@ fun updateWidgetFromService(
     WidgetUpdater.enqueue(context, WidgetOp.SetTrack(song, artist, albumCover, isPlaying))
 }
 
-/** Stores the play state for the widgets (applied in order with [updateWidgetFromService]). */
+/**
+ * Another picture for a track the widgets already show: it was found late, or its player sent it
+ * after the title. Dropped when they show another track by now.
+ */
+fun updateWidgetCover(context: Context, song: String, artist: String, albumCover: Bitmap) {
+    WidgetUpdater.enqueue(context, WidgetOp.SetCover(song, artist, albumCover))
+}
+
+/**
+ * Stores the play state for the widgets (applied in order with [updateWidgetFromService]). Give
+ * what the player reports: around a press the widgets show what [PlayPauseHold] says.
+ */
 fun updateWidgetPlayState(context: Context, isPlaying: Boolean) {
     WidgetUpdater.enqueue(context, WidgetOp.SetPlaying(isPlaying))
 }
@@ -61,6 +73,7 @@ suspend fun isMusicPlaying(context: Context): Boolean {
 
 internal sealed interface WidgetOp {
     class SetTrack(val song: String, val artist: String, val cover: Bitmap, val isPlaying: Boolean) : WidgetOp
+    class SetCover(val song: String, val artist: String, val cover: Bitmap) : WidgetOp
     class SetPlaying(val isPlaying: Boolean) : WidgetOp
 }
 
@@ -81,6 +94,7 @@ internal object WidgetUpdater {
                 try {
                     when (op) {
                         is WidgetOp.SetTrack -> applyTrack(context, op)
+                        is WidgetOp.SetCover -> applyCover(context, op)
                         is WidgetOp.SetPlaying -> applyPlaying(context, op)
                     }
                 } catch (e: CancellationException) {
@@ -109,32 +123,54 @@ internal object WidgetUpdater {
         refreshRequests.trySend(context.applicationContext)
     }
 
-    private suspend fun applyTrack(context: Context, op: WidgetOp.SetTrack) {
+    /**
+     * What the picture on the widgets was made from; null after the process started. Consumer only.
+     */
+    private var shownCover: Int? = null
+
+    private suspend fun applyTrack(context: Context, op: WidgetOp.SetTrack) =
+        store(context, op.song, op.artist, op.cover, op.isPlaying)
+
+    private suspend fun applyCover(context: Context, op: WidgetOp.SetCover) {
+        val current = context.widgetDataStore.data.first()
+        if (current[WidgetKeys.SONG] != op.song || current[WidgetKeys.ARTIST] != op.artist) return
+        store(context, op.song, op.artist, op.cover, isPlaying = null)
+    }
+
+    /** @param isPlaying null: as it is */
+    private suspend fun store(context: Context, song: String, artist: String, cover: Bitmap, isPlaying: Boolean?) {
         val store = context.widgetDataStore
         val current = store.data.first()
         val previousPath = current[WidgetKeys.ALBUM_COVER_PATH]
-        val songChanged = current[WidgetKeys.SONG] != op.song
+        val songChanged = current[WidgetKeys.SONG] != song
         val coverMissing = previousPath == null || !File(previousPath).isFile
 
         var coverPath = previousPath
         var bgColor = current[WidgetKeys.BG_COLOR]?.let(::parseStoredColor) ?: DEFAULT_BG_COLOR
         var textColor = current[WidgetKeys.TEXT_COLOR]?.let(::parseStoredColor) ?: DEFAULT_TEXT_COLOR
 
-        if (songChanged || coverMissing) {
-            val scaled = scaleForWidget(op.cover)
+        // The picture decides, not the title: the cover of the same song may come later, and the
+        // songs of one album have the same one.
+        val scaled = scaleForWidget(cover)
+        val identity = identityOf(scaled)
+        if (coverMissing || identity != shownCover) {
             // Colors come from the original cover, the saved file is dimmed if it is too light
             // (this used to be done while composing, on every recomposition).
             val colors = extractWidgetColors(scaled)
             bgColor = colors.first
             textColor = colors.second
             val toSave = if (isLight(scaled) && isCentralAreaLight(scaled)) dimBitmap(scaled) else scaled
-            coverPath = saveAlbumCover(context, toSave) ?: previousPath
+            val saved = saveAlbumCover(context, toSave)
+            if (saved != null) {
+                coverPath = saved
+                shownCover = identity
+            }
         }
 
-        val playing = op.isPlaying.toString()
+        val playing = isPlaying?.let { shownFor(it).toString() } ?: current[WidgetKeys.IS_PLAYING] ?: "false"
         store.edit { prefs ->
-            prefs[WidgetKeys.SONG] = op.song
-            prefs[WidgetKeys.ARTIST] = op.artist
+            prefs[WidgetKeys.SONG] = song
+            prefs[WidgetKeys.ARTIST] = artist
             if (coverPath != null) prefs[WidgetKeys.ALBUM_COVER_PATH] = coverPath
             prefs[WidgetKeys.IS_PLAYING] = playing
             prefs[WidgetKeys.BG_COLOR] = formatColorForStorage(bgColor)
@@ -146,13 +182,23 @@ internal object WidgetUpdater {
 
         val changed = songChanged ||
             coverPath != previousPath ||
-            current[WidgetKeys.ARTIST] != op.artist ||
+            current[WidgetKeys.ARTIST] != artist ||
             current[WidgetKeys.IS_PLAYING] != playing
         if (changed) requestRefresh(context)
     }
 
+    /** The symbol for a player that reports [playing]: a press just made may show the opposite. */
+    private fun shownFor(playing: Boolean): Boolean =
+        MusicControlHelper.hold.shows(playing, SystemClock.elapsedRealtime())
+
+    private fun identityOf(bitmap: Bitmap): Int {
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        return 31 * pixels.contentHashCode() + bitmap.width
+    }
+
     private suspend fun applyPlaying(context: Context, op: WidgetOp.SetPlaying) {
-        val playing = op.isPlaying.toString()
+        val playing = shownFor(op.isPlaying).toString()
         var changed = false
         context.widgetDataStore.edit { prefs ->
             if (prefs[WidgetKeys.IS_PLAYING] != playing) {

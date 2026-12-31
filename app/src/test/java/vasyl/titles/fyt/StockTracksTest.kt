@@ -57,6 +57,6 @@ class StockTracksTest {
         val t = StockTracks.bt(BtState("Song", "Artist", phonePlaying = true), MsProtocol.CH_BT, 0)!!
         assertTrue(t.playing)
         assertEquals(FytOrigin.MEDIA_BT, t.origin)
-        assertTrue(t.origin.is7870Stock)
+        assertTrue(t.origin.isDirectStock)
     }
 }

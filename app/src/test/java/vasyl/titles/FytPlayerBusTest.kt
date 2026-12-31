@@ -1,5 +1,6 @@
 package vasyl.titles
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,9 +39,32 @@ class FytPlayerBusTest {
     }
 
     @Test
-    fun only7870OriginsAreStockOf7870() {
-        assertFalse(FytOrigin.SYU_MUSIC.is7870Stock)
-        assertFalse(FytOrigin.LAUNCHER_RELAY.is7870Stock)
-        assertTrue(FytOrigin.STOCK_7870.all { it.is7870Stock })
+    fun anotherRadioTextOrPictureIsNoRepeat() {
+        assertFalse(isRepeatedUpdate(track(1000), track(1100).copy(radioText = "Song on air"), 1000))
+        assertFalse(isRepeatedUpdate(track(1000), track(1100).copy(icon = "one"), 1000))
+    }
+
+    @Test
+    fun everyOriginIsReadDirectlyOrComSyuMusics() {
+        for (origin in FytOrigin.entries) {
+            assertEquals(origin.name, origin.isDirectStock, origin !in FytOrigin.SYU_MUSIC_PLAYER)
+        }
+        assertFalse(FytOrigin.SYU_MUSIC.isDirectStock)
+        assertTrue(FytOrigin.RADIO.isDirectStock)
+    }
+
+    @Test
+    fun whileTheRadioPlaysComSyuMusicIsNotHeard() {
+        FytPlayerBus.publish(track(1000, title = "Station", origin = FytOrigin.RADIO))
+        FytPlayerBus.publish(track(1100, title = "Song", playing = false))
+        FytPlayerBus.publish(track(1200, title = "Song", origin = FytOrigin.LAUNCHER_RELAY))
+        FytPlayerBus.publishRemove(FytOrigin.SYU_MUSIC_PLAYER)
+        assertEquals("Station", FytPlayerBus.last.value!!.title)
+        assertTrue(FytPlayerBus.last.value!!.playing)
+
+        FytPlayerBus.publishRemove(setOf(FytOrigin.RADIO))
+        assertFalse(FytPlayerBus.last.value!!.playing)
+        FytPlayerBus.publish(track(3000, title = "Song"))
+        assertEquals("Song", FytPlayerBus.last.value!!.title)
     }
 }

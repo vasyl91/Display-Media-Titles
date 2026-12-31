@@ -5,14 +5,16 @@ package vasyl.titles.fyt
  *
  * Rules (the two lines of the FYT Launcher Mod's RadioLines, as title and artist):
  * - the radio plays exactly while the MCU's sound channel is the radio's (1);
- * - the title names the station: its RDS name (PS), else the name com.syu.media keeps for the
- *   frequency ([keptName], see [StationNames]), else the frequency ("FM 101.50");
+ * - the title names the station: its RDS name (PS), else the name the unit keeps for the frequency
+ *   ([keptName], see [StationNames]), else the frequency ("FM 101.50");
  * - the artist is the station's RDS text (RT, most often "artist - title" of what is on air), else
  *   the frequency with its unit when the station has a name, else empty: the title already is the
  *   frequency then;
- * - a programme type ("News", "Pop M") is no RDS text, see [StockRds];
+ * - what counts as a name and as a text says [StockRds];
  * - a new frequency drops everything known about the station before;
  * - without a frequency there is no title, so nothing is shown.
+ *
+ * The widgets show these two lines; the title on the screen is made of them by [RadioCaption].
  */
 data class RadioState(
     val freq: Int = 0,
@@ -32,20 +34,32 @@ data class RadioState(
         if (forFreq == freq) copy(keptName = name.orEmpty()) else this
 
     private val stationName: String?
-        get() = StockText.validTag(ps) ?: StockText.validTag(keptName)
+        get() = StockRds.stationName(ps) ?: StockText.validTag(keptName)
 
     val title: String?
         get() = if (freq <= 0) null else stationName ?: StockFreq.title(freq)
 
+    /** What is on air as the station says it, "" for nothing. */
+    val radioText: String
+        get() = if (freq <= 0) "" else StockRds.radioText(text).orEmpty()
+
     val artist: String
         get() = when {
             freq <= 0 -> ""
-            else -> StockRds.radioText(text) ?: if (stationName != null) StockFreq.titleWithUnit(freq) else ""
+            else -> radioText.ifEmpty { if (stationName != null) StockFreq.titleWithUnit(freq) else "" }
         }
 
-    /** Identifies the station for the track's path. */
+    /** Identifies the station for the track's path; read back by [freqOf]. */
     val key: String
-        get() = "stock-radio:/$freq"
+        get() = KEY + freq
 
     fun isPlaying(channel: Int): Boolean = channel == MsProtocol.CH_RADIO
+
+    companion object {
+        private const val KEY = "stock-radio:/"
+
+        /** The frequency of a radio track's path, 0 for another path. */
+        fun freqOf(path: String): Int =
+            if (path.startsWith(KEY)) path.substring(KEY.length).toIntOrNull() ?: 0 else 0
+    }
 }

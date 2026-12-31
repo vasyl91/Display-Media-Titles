@@ -6,7 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.net.toUri
@@ -14,13 +14,17 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import vasyl.titles.AppPrefs
 import vasyl.titles.FytOrigin
 import vasyl.titles.FytPlayerBus
 import vasyl.titles.MusicService
 import vasyl.titles.NotificationListener
+import vasyl.titles.PlaybackStates
+import vasyl.titles.device.DeviceIdentity
 import vasyl.titles.excludeapps.AppScope
 import vasyl.titles.fyt.Stock7870Source
 import vasyl.titles.fyt.StockAction
+import vasyl.titles.fyt.StockRadioSource
 import vasyl.titles.fyt.SyuMediaProtocol
 
 /**
@@ -28,25 +32,26 @@ import vasyl.titles.fyt.SyuMediaProtocol
  *
  * Rules:
  * - The buttons control the player whose track the widget shows: a media session, com.syu.music
- *   (7862 / 8581, its "launcher music" commands) or a stock source of the FYT 7870 (com.syu.media's
- *   players, BT, the radio; see Stock7870Source.control). The title overlay only reads, and
- *   nothing is ever played without a press.
- * - A 7870 source that does not run or cannot be reached is not brought up: its page in
- *   com.syu.media is opened instead, without playing anything.
+ *   (7862 / 8581, its "launcher music" commands), the radio (StockRadioSource) or a stock source of
+ *   the FYT 7870 (com.syu.media's players, BT, the radio; see Stock7870Source.control). The title
+ *   overlay only reads, and nothing is ever played without a press.
+ * - A stock source that does not run or cannot be reached is not brought up: its page is opened
+ *   instead, without playing anything. A press never goes on to another app's player.
+ * - Play / pause: see [PlayPauseHold].
  */
 object MusicControlHelper {
 
     private const val TAG = "MusicControlHelper"
     private const val SYU_MUSIC = MusicService.MUSIC_PKG
 
-    /** How long a press waits for a 7870 source to take it before its page is opened. */
+    /** How long a press waits for a stock source to take it before its page is opened. */
     private const val STOCK_CONTROL_WAIT_MS = 1_000L
 
     suspend fun onPreviousClicked(context: Context) {
         if (NotificationListener.excludeForWidget) return
         when (NotificationListener.source) {
             NotificationListener.SOURCE_FYT -> {
-                val origin = stock7870Origin()
+                val origin = directOrigin()
                 if (origin != null) controlStock(context, origin, StockAction.PREVIOUS)
                 else sendFytCommand(context, MusicService.PREVMUSIC)
             }
@@ -60,15 +65,15 @@ object MusicControlHelper {
             NotificationListener.SOURCE_FYT -> {
                 // The state the titles got from the player: MusicService.state only knows the
                 // player's own updates, not the launcher's relay, and was always "not playing" then.
-                showPressed(context, fytPlaying(), ::fytPlaying)
-                val origin = stock7870Origin()
+                if (!showPressed(context, fytPlaying(), ::fytPlaying)) return
+                val origin = directOrigin()
                 if (origin != null) controlStock(context, origin, StockAction.PLAY_PAUSE)
                 else sendFytCommand(context, MusicService.PLAYPAUSEMUSIC)
             }
 
             NotificationListener.SOURCE_CONTROLLER -> withController(context) { controller ->
-                val playing = controller.playbackState?.state == PlaybackState.STATE_PLAYING
-                showPressed(context, playing) { controllerPlaying(context) }
+                val playing = PlaybackStates.isActive(controller.playbackState?.state)
+                if (!showPressed(context, playing) { controllerPlaying(context) }) return
                 if (playing) controller.transportControls.pause() else controller.transportControls.play()
             }
         }
@@ -78,7 +83,7 @@ object MusicControlHelper {
         if (NotificationListener.excludeForWidget) return
         when (NotificationListener.source) {
             NotificationListener.SOURCE_FYT -> {
-                val origin = stock7870Origin()
+                val origin = directOrigin()
                 if (origin != null) controlStock(context, origin, StockAction.NEXT)
                 else sendFytCommand(context, MusicService.NEXTMUSIC)
             }
@@ -86,11 +91,11 @@ object MusicControlHelper {
         }
     }
 
-    fun openPlayer(context: Context) {
+    suspend fun openPlayer(context: Context) {
         if (NotificationListener.excludeForWidget) return
         when (NotificationListener.source) {
             NotificationListener.SOURCE_FYT -> {
-                val origin = stock7870Origin()
+                val origin = directOrigin()
                 if (origin != null) openStockPage(context, origin) else openAppByPackageName(context, SYU_MUSIC)
             }
 
@@ -100,41 +105,54 @@ object MusicControlHelper {
             }
 
             else -> {
-                val lastController = context.getSharedPreferences("savedPrefs", Context.MODE_PRIVATE)
-                    .getString("lastMediaController", null)
+                AppPrefs.await()
+                val lastController = AppPrefs.main(context).getString("lastMediaController", null)
                 if (!lastController.isNullOrEmpty()) openAppByPackageName(context, lastController)
             }
         }
     }
 
-    private val hold = PlayPauseHold()
+    /** Every "playing" / "paused" on its way to the widgets goes through it (WidgetUpdater). */
+    internal val hold = PlayPauseHold()
 
-    /** The opposite symbol at once, the player's real state [PlayPauseHold.HOLD_MS] later. */
-    private fun showPressed(context: Context, playingAtPress: Boolean, actual: () -> Boolean) {
+    /**
+     * Shows the opposite symbol at once, and the player's real state [PlayPauseHold.HOLD_MS] later.
+     *
+     * @return false for a press that is not taken: nothing is to be sent
+     */
+    private fun showPressed(context: Context, playing: Boolean, actual: () -> Boolean): Boolean {
         val app = context.applicationContext
-        val token = hold.press()
-        updateWidgetPlayState(app, PlayPauseHold.symbolAfterPress(playingAtPress))
+        if (!hold.press(playing, SystemClock.elapsedRealtime())) {
+            Log.d(TAG, "play/pause ignored: the player has not answered the press before")
+            return false
+        }
+        updateWidgetPlayState(app, playing) // as reported; the hold turns it into the opposite
         AppScope.launch {
             delay(PlayPauseHold.HOLD_MS)
-            if (hold.isLatest(token)) updateWidgetPlayState(app, actual())
+            updateWidgetPlayState(app, actual())
         }
+        return true
     }
 
     private fun fytPlaying(): Boolean = FytPlayerBus.last.value?.playing == true
 
     private fun controllerPlaying(context: Context): Boolean {
         var playing = false
-        withController(context) { playing = it.playbackState?.state == PlaybackState.STATE_PLAYING }
+        withController(context) { playing = PlaybackStates.isActive(it.playbackState?.state) }
         return playing
     }
 
-    /** The FYT 7870's stock source whose track the widget shows; null for com.syu.music. */
-    private fun stock7870Origin(): FytOrigin? = FytPlayerBus.last.value?.origin?.takeIf { it.is7870Stock }
+    /** The stock source read directly whose track the widget shows; null for com.syu.music. */
+    private fun directOrigin(): FytOrigin? = FytPlayerBus.last.value?.origin?.takeIf { it.isDirectStock }
 
-    /** Sends [action] to a 7870 source; its page opens when it does not take it within a second. */
+    /** Sends [action] to a stock source; its page opens when it does not take it within a second. */
     private suspend fun controlStock(context: Context, origin: FytOrigin, action: StockAction) {
         val result = CompletableDeferred<Boolean>()
-        Stock7870Source.control(origin, action) { result.complete(it) }
+        if (DeviceIdentity.is7870()) {
+            Stock7870Source.control(origin, action) { result.complete(it) }
+        } else {
+            StockRadioSource.control(action) { result.complete(it) }
+        }
         val sent = withTimeoutOrNull(STOCK_CONTROL_WAIT_MS) { result.await() } == true
         if (!sent) {
             Log.i(TAG, "$origin did not take $action: opening its page")
@@ -143,11 +161,13 @@ object MusicControlHelper {
     }
 
     /**
-     * The page of a 7870 source in com.syu.media (the FYT Launcher Mod's StockSources.pageAction):
-     * all of them are actions of its main activity. Without it, com.syu.media's launch activity.
+     * The page of a stock source. On the 7870 it is one of com.syu.media (the FYT Launcher Mod's
+     * StockSources.pageAction): all of them are actions of its main activity; without it,
+     * com.syu.media's launch activity. Elsewhere it is the radio app.
      */
     @Suppress("DEPRECATION") // the ResolveInfoFlags overload of resolveActivity() needs API 33
     private fun openStockPage(context: Context, origin: FytOrigin): Boolean {
+        if (!DeviceIdentity.is7870()) return openAppByPackageName(context, StockRadioSource.PACKAGE)
         val action = when (origin) {
             FytOrigin.MEDIA_MUSIC -> "com.syu.music"
             FytOrigin.MEDIA_ONLINE -> "com.syu.online"

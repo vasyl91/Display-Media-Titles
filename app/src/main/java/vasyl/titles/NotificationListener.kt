@@ -56,6 +56,11 @@ import vasyl.titles.excludeapps.AppScope
 import vasyl.titles.device.DeviceIdentity
 import vasyl.titles.fyt.Stock7870Source
 import vasyl.titles.fyt.StockText
+import vasyl.titles.fyt.RadioCaption
+import vasyl.titles.fyt.RadioSettings
+import vasyl.titles.fyt.RadioState
+import vasyl.titles.fyt.StockCovers
+import vasyl.titles.fyt.StockRadioSource
 import vasyl.titles.fyt.SyuMediaProtocol
 import vasyl.titles.helpers.Helpers
 import vasyl.titles.overlay.CaptionBox
@@ -65,6 +70,7 @@ import vasyl.titles.helpers.MarqueeDrawView
 import vasyl.titles.receivers.PhoneListener
 import vasyl.titles.widget.FolderCover
 import vasyl.titles.widget.Lrc
+import vasyl.titles.widget.updateWidgetCover
 import vasyl.titles.widget.updateWidgetFromService
 import vasyl.titles.widget.updateWidgetPlayState
 import java.io.File
@@ -84,7 +90,9 @@ import kotlin.math.roundToInt
  *  - the FYT player (com.syu.music), which has no media session and reports through [MusicService],
  *  - on the FYT 7870 (by its chipset) its stock sources, read by [Stock7870Source]: com.syu.media's
  *    music and internet radio, BT audio and the radio. They take the FYT player's place, and
- *    com.syu.media's own session (no metadata) is left out.
+ *    com.syu.media's own session (no metadata) is left out,
+ *  - on the other FYT units the radio, read by [StockRadioSource], when the user turned it on
+ *    ([RadioSettings]).
  *
  * Which of them is shown: [TitleArbiter] decides for the FYT player, [PlaybackStates] says what a
  * session's state means; only what plays is shown.
@@ -131,6 +139,10 @@ class NotificationListener : NotificationListenerService() {
         private const val SILENCE_CHECKS = 4
         /** How long a session may buffer, connect, skip or seek before its title goes. */
         private const val TRANSITIONAL_HIDE_MS = 1_500L
+        /** Players send the picture in one or more updates after the title. */
+        private const val COVER_REFRESH_DELAY_MS = 300L
+        /** A file that could not be opened (a drive just plugged in) is read once more after this. */
+        private const val COVER_RETRY_MS = 1_500L
         private const val COVER_MAX_PX = 512
         private const val FALLBACK_ICON_PX = 256
         private const val COVER_CORNER_RATIO = 0.07f
@@ -212,8 +224,15 @@ class NotificationListener : NotificationListenerService() {
             }
         }
 
+        /** "Show the radio" was turned on or off: the radio appears or goes at once. Any thread. */
+        @JvmStatic
+        fun onRadioSettingChanged() {
+            val service = instanceRef?.get() ?: return
+            service.mainHandler.post { if (service.connected) service.applyRadioSetting() }
+        }
+
         /**
-         * Display settings changed (titles on/off, artist, FYT title source, excluded apps): the
+         * Display settings changed (titles on/off, artist, station, FYT title source, excluded apps): the
          * current player is re-evaluated immediately instead of after the usual delay.
          */
         @JvmStatic
@@ -293,6 +312,8 @@ class NotificationListener : NotificationListenerService() {
     private var lastWidgetSong: String? = null
     private var lastWidgetArtist: String? = null
     private var lastSavedController: String? = null
+    /** What was applied last, for a picture that comes after its title. */
+    private var lastContent: StatusContent? = null
 
     private var defaultStatusJob: Job? = null
     private var fytAllowedJob: Job? = null
@@ -300,6 +321,7 @@ class NotificationListener : NotificationListenerService() {
     private var silenceCheckJob: Job? = null
     private var transitionalHideJob: Job? = null
     private var coverJob: Job? = null
+    private var coverRefreshJob: Job? = null
     private var fytResolveJob: Job? = null
 
     /** Duration / position of the current track in milliseconds. */
@@ -353,15 +375,18 @@ class NotificationListener : NotificationListenerService() {
         prevState = PlaybackState.STATE_STOPPED
         lastWidgetSong = null
         lastWidgetArtist = null
+        lastContent = null
 
         registerSessionListener()
         registerPlaybackCallback()
         registerCompatReceiver()
         newScope.launch { FytPlayerBus.events.collect { onFytEvent(it) } }
 
-        // The FYT 7870's stock sources (com.syu.media, BT, radio): read on that unit only, after the
-        // collector above runs and before the sessions are looked at (com.syu.media's is left out).
+        // The stock sources read directly: on the FYT 7870 com.syu.media, BT and the radio, on the
+        // other FYT units the radio. After the collector above runs and before the sessions are
+        // looked at (com.syu.media's is left out).
         is7870 = DeviceIdentity.is7870()
+        applyRadioSetting()
         if (is7870) Stock7870Source.start(applicationContext)
 
         checkActiveSessions()
@@ -374,6 +399,15 @@ class NotificationListener : NotificationListenerService() {
 
         startSessionWatchdog(newScope)
         trimCacheOnce()
+    }
+
+    private fun applyRadioSetting() {
+        val shown = RadioSettings.isShown(this)
+        when {
+            is7870 -> Stock7870Source.radioShown = shown
+            shown -> StockRadioSource.start(applicationContext)
+            else -> StockRadioSource.stop()
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -390,6 +424,7 @@ class NotificationListener : NotificationListenerService() {
         destroyed = true
         // Not in disconnectInternal(), which also runs at the start of every connect.
         Stock7870Source.stop()
+        StockRadioSource.stop()
         disconnectInternal()
         OverlayAlpha.onWindowHiddenNow(this)
         if (OverlayAlpha.listener === obscuringLimitListener) OverlayAlpha.listener = null
@@ -415,6 +450,7 @@ class NotificationListener : NotificationListenerService() {
         silenceCheckJob = null
         transitionalHideJob = null
         coverJob = null
+        coverRefreshJob = null
         fytResolveJob = null
         arbiter.allowFyt()
 
@@ -601,6 +637,8 @@ class NotificationListener : NotificationListenerService() {
         Helpers.counter = 0
         meta = metadata
         set()
+        // Many players send the title first and the picture a moment later: the widgets get it too.
+        if (source == SOURCE_CONTROLLER && metadata?.art() != null) buildControllerContent()?.let(::refreshCover)
     }
 
     private fun onControllerPlaybackStateChanged(state: PlaybackState?) {
@@ -763,13 +801,14 @@ class NotificationListener : NotificationListenerService() {
         when (event) {
             is FytPlayerBus.Event.Data -> onFytData(event.track)
             FytPlayerBus.Event.Remove -> onFytRemove()
+            FytPlayerBus.Event.Cover -> if (source == SOURCE_FYT) lastContent?.let(::refreshCover)
         }
     }
 
     private fun onFytData(track: FytTrack) {
-        // A 7870 stock source always sends its title; without one there is nothing to show, and
+        // A stock source read directly always sends its title; without one there is nothing to show, and
         // the state must not change for it (com.syu.music's updates are checked by their path).
-        if (track.origin.is7870Stock && StockText.validTag(track.title) == null) return
+        if (track.origin.isDirectStock && StockText.validTag(track.title) == null) return
         arbiter.onFytUpdate(track.playing)
         fytCurMinutes = track.positionMs
         if (track.path.isBlank()) {
@@ -795,6 +834,7 @@ class NotificationListener : NotificationListenerService() {
     /** The FYT player does not play and its update cannot be resolved: the title on screen goes. */
     private fun hideStoppedFyt() {
         perform(arbiter.onFytUnresolvedStop(controllerPlaying = currentState == PlaybackState.STATE_PLAYING))
+        giveWayToSession()
     }
 
     private fun applyFytUpdate(info: FytInfo) {
@@ -803,11 +843,28 @@ class NotificationListener : NotificationListenerService() {
         // The title on screen is this track's (a new track has to be applied again).
         val sameTrack = song == info.title || song == info.fileName
         val otherArtist = sameTrack && source == SOURCE_FYT && artist != fytArtist(info)
-        perform(arbiter.onFytResolved(sameTrack, info.origin.is7870Stock, currentState, otherArtist))
+        perform(arbiter.onFytResolved(sameTrack, info.origin.isDirectStock, currentState, otherArtist))
+        if (!arbiter.fytPlaying) giveWayToSession()
     }
 
     private fun onFytRemove() {
         perform(arbiter.onFytRemove(controllerPlaying = currentState == PlaybackState.STATE_PLAYING))
+        giveWayToSession()
+    }
+
+    /**
+     * The FYT player stopped while a session plays (the radio was left for another app, say). The
+     * arbiter leaves the screen alone then, and it is still the FYT player's: the session's title
+     * takes it.
+     */
+    private fun giveWayToSession() {
+        if (!connected || source != SOURCE_FYT || currentState != PlaybackState.STATE_PLAYING) return
+        if (buildControllerContent() == null) {
+            hideTitle()
+            return
+        }
+        setStatus(MEDIA_SOURCE_CONTROLLER)
+        updateWidgetPlayState(this, true)
     }
 
     /** Carries out [TitleArbiter]'s decisions, in their order. */
@@ -855,10 +912,10 @@ class NotificationListener : NotificationListenerService() {
 
     /**
      * Runs on [Dispatchers.IO]. Returns null when the file does not exist (same as before), except
-     * for the 7870's stock sources, see [resolveStockInfo].
+     * for the stock sources read directly, see [resolveStockInfo].
      */
     private fun resolveFytInfo(track: FytTrack): FytInfo? {
-        if (track.origin.is7870Stock) return resolveStockInfo(track)
+        if (track.origin.isDirectStock) return resolveStockInfo(track)
         val file = File(track.path)
         if (!file.isFile) return null
 
@@ -870,7 +927,7 @@ class NotificationListener : NotificationListenerService() {
         ) {
             cached
         } else {
-            readFytMetadata(file, lastModified, length).also { fytMetadataCache = it }
+            readFytMetadata(file, lastModified, length).also(::keepMetadata)
         }
 
         val fileName = file.nameWithoutExtension.ifBlank { file.name }
@@ -884,13 +941,19 @@ class NotificationListener : NotificationListenerService() {
             fileName = fileName,
             durationMs = metadata.durationMs.takeIf { it > 0 } ?: track.durationMs,
             picture = metadata.picture,
+            unread = metadata.unread,
             origin = track.origin,
             localFile = true,
         )
     }
 
+    /** A file that could not be opened is not remembered as one without tags. */
+    private fun keepMetadata(metadata: FytMetadata) {
+        if (!metadata.unread) fytMetadataCache = metadata
+    }
+
     /**
-     * A track of the FYT 7870's stock sources (com.syu.media, BT, radio), on [Dispatchers.IO]. Its
+     * A track of a stock source read directly (com.syu.media, BT, radio), on [Dispatchers.IO]. Its
      * title and artist are the source's own: nothing has to be read, and the path may be a stream,
      * a key or a file this app is not allowed to read (the standard flavor has no storage access).
      * Only a readable local file is opened, for its cover. For anything that is not a local file
@@ -909,7 +972,7 @@ class NotificationListener : NotificationListenerService() {
             ) {
                 cached
             } else {
-                readFytMetadata(f, lastModified, length).also { fytMetadataCache = it }
+                readFytMetadata(f, lastModified, length).also(::keepMetadata)
             }
         }
         return FytInfo(
@@ -920,8 +983,11 @@ class NotificationListener : NotificationListenerService() {
             fileName = StockText.fileBaseName(track.path) ?: title,
             durationMs = track.durationMs,
             picture = metadata?.picture,
+            unread = metadata?.unread ?: local,
             origin = track.origin,
             localFile = local,
+            radioText = track.radioText,
+            icon = track.icon,
         )
     }
 
@@ -948,7 +1014,7 @@ class NotificationListener : NotificationListenerService() {
             )
         } catch (e: RuntimeException) {
             Log.w(TAG, "Cannot read metadata of ${file.path}", e)
-            return FytMetadata(file.path, lastModified, length, null, null, null, 0L, null)
+            return FytMetadata(file.path, lastModified, length, null, null, null, 0L, null, unread = true)
         } finally {
             try {
                 retriever.release()
@@ -963,6 +1029,7 @@ class NotificationListener : NotificationListenerService() {
     // ---------------------------------------------------------------------------------------------
 
     private fun setDefaultStatus(delayMs: Long = DEFAULT_STATUS_DELAY_MS) {
+        if (!connected) return
         val scope = scope ?: return
         defaultStatusJob?.cancel()
         defaultStatusJob = scope.launch {
@@ -1016,14 +1083,26 @@ class NotificationListener : NotificationListenerService() {
         val info = fytInfo ?: return null
         return StatusContent(
             source = SOURCE_FYT,
-            // Excluded apps and the last player go by this package: com.syu.media on the 7870.
-            packageName = if (info.origin.is7870Stock) SyuMediaProtocol.PACKAGE else FYT_PACKAGE,
+            // Excluded apps and the last player go by this package: com.syu.media on the 7870, the
+            // radio app for the radio of the other units.
+            packageName = when {
+                !info.origin.isDirectStock -> FYT_PACKAGE
+                is7870 -> SyuMediaProtocol.PACKAGE
+                else -> StockRadioSource.PACKAGE
+            },
             song = if (showsFileName(info)) info.fileName else info.title,
             artist = fytArtist(info),
             totalMs = info.durationMs.takeIf { it > 0 } ?: fytTotalMinutes,
             positionMs = fytCurMinutes,
             roundCover = true,
             loadCover = { loadFytCover(info) },
+            coverMayFollow = info.unread,
+            // The radio is one piece: its station, and what the station says is on air.
+            caption = if (info.origin == FytOrigin.RADIO) {
+                { RadioCaption.text(info.title, info.radioText, RadioSettings.placeIfBeside(prefs)) }
+            } else {
+                null
+            },
         )
     }
 
@@ -1069,6 +1148,7 @@ class NotificationListener : NotificationListenerService() {
             blockFytTemporarily() // a late FYT update must not override the player that just started
         }
         rememberLastController(content.packageName)
+        lastContent = content
 
         val displayTitles = prefs.getBoolean("titles_box", true)
         if (displayTitles && !shouldExclude && content.song.isNotBlank()) {
@@ -1090,22 +1170,42 @@ class NotificationListener : NotificationListenerService() {
     private fun updateWidgetAsync(content: StatusContent) {
         val scope = scope ?: return
         val appContext = applicationContext
+        coverRefreshJob?.cancel()
         coverJob?.cancel()
         coverJob = scope.launch {
-            val cover = withContext(Dispatchers.IO) {
-                val loaded = try {
-                    content.loadCover()
-                } catch (e: Exception) {
-                    Log.w(TAG, "Cover loading failed", e)
-                    null
-                }
-                when {
-                    loaded == null -> defaultCover
-                    content.roundCover -> roundCorners(loaded)
-                    else -> loaded
-                }
-            }
-            updateWidgetFromService(appContext, content.song, content.artist, cover)
+            val cover = loadWidgetCover(content)
+            val orDefault = cover ?: withContext(Dispatchers.IO) { defaultCover }
+            updateWidgetFromService(appContext, content.song, content.artist, orDefault)
+            if (cover == null && content.coverMayFollow) refreshCover(content, COVER_RETRY_MS)
+        }
+    }
+
+    /**
+     * The picture of [content], a track the widgets already show, is there now or may be: it is
+     * loaded and replaces the one shown. Without one nothing changes.
+     */
+    private fun refreshCover(content: StatusContent) = refreshCover(content, COVER_REFRESH_DELAY_MS)
+
+    private fun refreshCover(content: StatusContent, delayMs: Long) {
+        val scope = scope ?: return
+        if (excludeForWidget || content.song != lastWidgetSong || content.artist != lastWidgetArtist) return
+        val appContext = applicationContext
+        val first = coverJob
+        coverRefreshJob?.cancel()
+        coverRefreshJob = scope.launch {
+            delay(delayMs)
+            first?.join() // the track itself is on its way to the widgets
+            val cover = loadWidgetCover(content) ?: return@launch
+            updateWidgetCover(appContext, content.song, content.artist, cover)
+        }
+    }
+
+    private suspend fun loadWidgetCover(content: StatusContent): Bitmap? = withContext(Dispatchers.IO) {
+        try {
+            content.loadCover()?.let { if (content.roundCover) roundCorners(it) else it }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cover loading failed", e)
+            null
         }
     }
 
@@ -1237,6 +1337,7 @@ class NotificationListener : NotificationListenerService() {
     }
 
     private fun buildDisplayText(content: StatusContent, displayArtist: Boolean): String {
+        content.caption?.let { return it() + getString(R.string.space) }
         val artistText = content.artist
         val withArtist = displayArtist &&
             artistText.isNotBlank() &&
@@ -1306,8 +1407,14 @@ class NotificationListener : NotificationListenerService() {
     // ---------------------------------------------------------------------------------------------
 
     private fun loadFytCover(info: FytInfo): Bitmap? {
-        if (!info.localFile && info.picture == null) return null // a stream or a station: no file to read
+        when (info.origin) {
+            FytOrigin.RADIO -> return loadStationCover(RadioState.freqOf(info.path))
+            FytOrigin.MEDIA_BT -> return Stock7870Source.btCover?.let { decodeSampled(it, COVER_MAX_PX) }
+            FytOrigin.MEDIA_ONLINE -> return StockCovers.onlineIcon(this, info.icon)?.let(::drawableToBitmap)
+            else -> if (!info.localFile) return null
+        }
         val bytes = info.picture
+            ?: (if (info.unread) readAgain(info.path) else null)
             ?: try {
                 Lrc().getId3Info(info.path).dataPic
             } catch (e: Exception) {
@@ -1317,6 +1424,16 @@ class NotificationListener : NotificationListenerService() {
         val embedded = bytes?.takeIf { it.isNotEmpty() }?.let { decodeSampled(it, COVER_MAX_PX) }
         return embedded ?: loadFolderCover(info.path)
     }
+
+    /** The picture in the tags of a file that could not be opened the first time. */
+    private fun readAgain(path: String): ByteArray? {
+        val file = File(path).takeIf { it.isFile && it.canRead() } ?: return null
+        return readFytMetadata(file, file.lastModified(), file.length()).also(::keepMetadata).picture
+    }
+
+    private fun loadStationCover(freq: Int): Bitmap? =
+        StockCovers.stationLogo(this, freq, is7870)?.let { decodeSampled(it, COVER_MAX_PX) }
+            ?: if (is7870) StockCovers.stationFallback(this, freq)?.let(::drawableToBitmap) else null
 
     /** Folder of the last [loadFolderCover], its modification time and the picture chosen (IO). */
     @Volatile private var folderCoverCache: Triple<String, Long, File?>? = null
@@ -1349,9 +1466,7 @@ class NotificationListener : NotificationListenerService() {
     }
 
     private fun loadControllerCover(metadata: MediaMetadata, packageName: String): Bitmap? {
-        val art = metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val art = metadata.art()
         if (art != null) return scaleDown(art, COVER_MAX_PX)
         return loadAppIcon(packageName)
     }
@@ -1504,7 +1619,12 @@ class NotificationListener : NotificationListenerService() {
         val totalMs: Long,
         val positionMs: Long,
         val roundCover: Boolean,
+        /** Called on a worker. */
         val loadCover: () -> Bitmap?,
+        /** The picture could not be read: it is looked for once more. */
+        val coverMayFollow: Boolean = false,
+        /** The title on the screen where it is more than title and artist; the settings decide when it is shown. */
+        val caption: (() -> String)? = null,
     )
 
     private class FytMetadata(
@@ -1516,6 +1636,8 @@ class NotificationListener : NotificationListenerService() {
         val album: String?,
         val durationMs: Long,
         val picture: ByteArray?,
+        /** The file could not be opened. */
+        val unread: Boolean = false,
     )
 
     private class FytInfo(
@@ -1526,9 +1648,15 @@ class NotificationListener : NotificationListenerService() {
         val fileName: String,
         val durationMs: Long,
         val picture: ByteArray?,
+        /** A local file that could not be opened: its picture may be there later. */
+        val unread: Boolean,
         val origin: FytOrigin,
         /** Whether [path] is a file of this device (always for com.syu.music). */
         val localFile: Boolean,
+        /** The radio: what the station says is on air. */
+        val radioText: String = "",
+        /** Internet radio: the name of the station's picture. */
+        val icon: String = "",
     )
 
     private data class OverlaySpec(
@@ -1608,7 +1736,7 @@ class NotificationListener : NotificationListenerService() {
                     )
                 }
 
-                MusicService.REMOVE_RECEIVER -> FytPlayerBus.publishRemove()
+                MusicService.REMOVE_RECEIVER -> FytPlayerBus.publishRemove(FytOrigin.SYU_MUSIC_PLAYER)
             }
         }
     }
@@ -1622,6 +1750,12 @@ private val ARTIST_KEYS = arrayOf(
     MediaMetadata.METADATA_KEY_COMPOSER,
     MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE,
 )
+
+/** The picture a session gives with its metadata. */
+private fun MediaMetadata.art(): Bitmap? =
+    getBitmap(MediaMetadata.METADATA_KEY_ART)
+        ?: getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+        ?: getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
 
 private fun MediaMetadata?.titleOrNull(): String? {
     if (this == null) return null

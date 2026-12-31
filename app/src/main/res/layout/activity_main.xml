@@ -1030,6 +1030,131 @@
                     app:layout_constraintGuide_percent="0.5" />
             </androidx.constraintlayout.widget.ConstraintLayout>
 
+            <!-- 20a) Radio (label + checkbox + summary). Shown only on the FYT units (MainActivity). -->
+            <androidx.constraintlayout.widget.ConstraintLayout
+                android:id="@+id/radio_row"
+                android:visibility="gone"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp">
+
+                <TextView
+                    android:id="@+id/radio_text"
+                    android:text="@string/radio"
+                    android:textColor="@color/black"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toTopOf="parent"
+                    app:layout_constraintWidth_percent="0.45"
+                    android:includeFontPadding="false"
+                    android:padding="0dp"/>
+
+                <CheckBox
+                    android:id="@+id/radio_box"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:layout_constraintStart_toStartOf="@id/guideline_radio"
+                    app:layout_constraintEnd_toEndOf="@id/guideline_radio"
+                    app:layout_constraintTop_toTopOf="@id/radio_text"
+                    app:layout_constraintBottom_toBottomOf="@id/radio_text"
+                    android:onClick="setRadio"/>
+
+                <androidx.constraintlayout.widget.Guideline
+                    android:id="@+id/guideline_radio"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    app:layout_constraintGuide_percent="0.5" />
+
+                <TextView
+                    android:id="@+id/radio_summary"
+                    android:text="@string/radio_summary"
+                    android:textColor="@color/black"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/radio_box"
+                    android:includeFontPadding="false"
+                    android:padding="0dp"/>
+            </androidx.constraintlayout.widget.ConstraintLayout>
+
+            <!-- 20b) Station name beside the track (label + checkbox + summary + "Tap to change the order"). Shown only on
+                 the FYT units (MainActivity); a tap on the text opens the order. -->
+            <androidx.constraintlayout.widget.ConstraintLayout
+                android:id="@+id/radio_station_row"
+                android:visibility="gone"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp">
+
+                <TextView
+                    android:id="@+id/radio_station_text"
+                    android:text="@string/radio_station"
+                    android:textColor="@color/black"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toTopOf="parent"
+                    app:layout_constraintWidth_percent="0.45"
+                    android:includeFontPadding="false"
+                    android:padding="0dp"
+                    android:onClick="showStationPlaceDialog"/>
+
+                <CheckBox
+                    android:id="@+id/radio_station_box"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:layout_constraintStart_toStartOf="@id/guideline_radio_station"
+                    app:layout_constraintEnd_toEndOf="@id/guideline_radio_station"
+                    app:layout_constraintTop_toTopOf="@id/radio_station_text"
+                    app:layout_constraintBottom_toBottomOf="@id/radio_station_text"
+                    android:onClick="setRadioStation"/>
+
+                <androidx.constraintlayout.widget.Guideline
+                    android:id="@+id/guideline_radio_station"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    app:layout_constraintGuide_percent="0.5" />
+
+                <TextView
+                    android:id="@+id/radio_station_summary"
+                    android:text="@string/radio_station_summary"
+                    android:textColor="@color/black"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/radio_station_box"
+                    android:includeFontPadding="false"
+                    android:padding="0dp"
+                    android:onClick="showStationPlaceDialog"/>
+
+                <TextView
+                    android:id="@+id/radio_station_details"
+                    android:text="@string/radio_station_details"
+                    android:textColor="@color/black"
+                    android:textStyle="italic"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/radio_station_summary"
+                    android:includeFontPadding="false"
+                    android:padding="0dp"
+                    android:onClick="showStationPlaceDialog"/>
+            </androidx.constraintlayout.widget.ConstraintLayout>
+
             <!-- 21) Exclude for widget (label + checkbox) -->
             <androidx.constraintlayout.widget.ConstraintLayout
                 android:layout_width="match_parent"

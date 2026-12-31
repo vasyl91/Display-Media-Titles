@@ -13,8 +13,8 @@ package vasyl.titles
  *
  * Rules, checked a while after Android's audio changed and after its title was put on screen (a
  * title shown again from an old update, after the listener reconnected, say):
- * - Only a com.syu.music track that the titles take as playing is watched. The FYT 7870's stock
- *   sources are not: the radio and BT sound is the MCU's, and com.syu.media reports its own state.
+ * - Only a com.syu.music track that the titles take as playing is watched. The stock sources read
+ *   directly are not: the radio and BT sound is the MCU's, and com.syu.media reports its own state.
  * - A "playing" reported after the audio change means it plays: nothing is done.
  * - Otherwise, with no Android player making a sound any more, it stopped. As long as some sound
  *   is still heard (another app, a navigation prompt), it is only checked again; the next audio
@@ -43,11 +43,11 @@ internal object SyuMusicSilence {
      * @param musicActive whether an Android player makes a sound now
      */
     fun check(last: FytTrack?, fytPlaying: Boolean, audioChangedAtMs: Long, musicActive: Boolean): Verdict {
-        if (!fytPlaying || last == null || !last.playing || last.origin.is7870Stock) return Verdict.NOT_WATCHED
+        if (!fytPlaying || last == null || !last.playing || last.origin.isDirectStock) return Verdict.NOT_WATCHED
         if (last.receivedAt > audioChangedAtMs) return Verdict.PLAYING
         return if (musicActive) Verdict.WAIT else Verdict.STOPPED
     }
 
     /** The origins whose track a silent stop removes. */
-    val ORIGINS: Set<FytOrigin> = setOf(FytOrigin.SYU_MUSIC, FytOrigin.LAUNCHER_RELAY)
+    val ORIGINS: Set<FytOrigin> = FytOrigin.SYU_MUSIC_PLAYER
 }

@@ -13,11 +13,12 @@ interface ParcelReader {
  *   int id, String title, displayName, artist, album, path, folder,
  *   int duration (ms), byte favorite (an int in the parcel), int length
  * ```
- * A RadioSource (internet radio) adds type, country, local, freqTitle and icon, which are not
- * needed here and are left unread.
+ * A RadioSource (internet radio) adds type, country, local, freqTitle and icon, all strings. Only
+ * the icon is used: the name of the station's picture, see [StockCovers].
  *
- * Rule: the title is the tag title, and the display name (the file name as the player shows it)
- * when the tag is empty. Texts are never null.
+ * Rule: the title is the tag title. An empty tag or a placeholder ("unknown") is none: the name of
+ * the file without its extension stands in then, and the display name for what is no local file.
+ * Texts are never null.
  */
 class SyuMediaSong(
     val id: Int,
@@ -26,6 +27,8 @@ class SyuMediaSong(
     val album: String,
     val path: String,
     val durationMs: Long,
+    /** An internet radio station's picture, "" for a track. */
+    val icon: String = "",
 ) {
     /**
      * What getPlayingSong() answers without a track: id -1 and every text "unknown". It is no
@@ -50,15 +53,26 @@ class SyuMediaSong(
             val path = p.readString()
             p.readString() // folder
             val duration = p.readInt()
-            // favorite and length follow; a RadioSource has more after them. None of it is read.
             return SyuMediaSong(
                 id = id,
-                title = (title?.takeIf { it.isNotEmpty() } ?: displayName).orEmpty(),
+                title = StockText.validTag(title) ?: StockText.fileBaseName(path) ?: displayName.orEmpty(),
                 artist = artist.orEmpty(),
                 album = album.orEmpty(),
                 path = path.orEmpty(),
                 durationMs = duration.coerceAtLeast(0).toLong(),
+                icon = readIcon(p),
             )
         }
+
+        /** What follows the duration: favorite and length, then the RadioSource's own fields, if any. */
+        private fun readIcon(p: ParcelReader): String {
+            repeat(2) { if (p.dataAvail() > 0) p.readInt() }
+            var last: String? = null
+            repeat(RADIO_FIELDS) { last = if (p.dataAvail() > 0) p.readString() else null }
+            return last.orEmpty()
+        }
+
+        /** type, country, local, freqTitle, icon. */
+        private const val RADIO_FIELDS = 5
     }
 }

@@ -57,6 +57,13 @@
     <string name="autostart_app_summary">FYT 기기용 - 시스템 기본 자동 시작 옵션을 사용하세요</string>
     <string name="display_artist">아티스트 표시:</string>
     <string name="display_titles">제목 표시:</string>
+    <string name="radio">라디오 표시:</string>
+    <string name="radio_summary">이 기기의 FM / AM 라디오 방송국을 제목과 위젯에 표시합니다.</string>
+    <string name="radio_station">곡 옆에 방송국 이름:</string>
+    <string name="radio_station_summary">방송국이 방송 중인 곡을 알려 주면 제목에 곡과 방송국을 표시합니다. 이름이 없으면 주파수를 표시합니다. 곡이 없으면 항상 방송국을 표시합니다.</string>
+    <string name="radio_station_details">탭하여 순서 변경</string>
+    <string name="radio_station_track">곡 정보</string>
+    <string name="radio_station_name">방송국 이름</string>
     <string name="exclude_for_widget">위젯에서 제외:</string>
     <string name="exclude_summary">제외된 앱은 위젯에 영향을 주지 않습니다</string>
     <string name="exclude_button">앱 제외</string>
