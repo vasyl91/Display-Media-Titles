@@ -63,7 +63,7 @@ Check this [tutorial](https://www.youtube.com/watch?v=H3tnNVyCJfk) in case you h
 
 	- Match the background:
 
-		The text keeps changing to a color that can be read on whatever lies under it at the moment, also when only a part of the title lies on a bright or dark area. The chosen font color is used wherever it is readable, white or black elsewhere. The app looks at that part of the screen about twice a second while the title is shown. The system variant can do this on its own, the standard variant needs "Use Shizuku / root". Apps that forbid screenshots are seen as black.
+		The text keeps changing to a color that can be read on whatever lies under it at the moment, also when only a part of the title lies on a bright or dark area. The chosen font color is used wherever it is readable, white or black elsewhere. The colors belong to places on the screen, so a title that scrolls stays readable on its way. The app looks at that part of the screen about six times a second while the title is shown. The system variant can do this on its own, the standard variant needs "Use Shizuku / root". Apps that forbid screenshots are seen as black.
 
 	- .ttf fonts:
 	
@@ -100,12 +100,19 @@ Check this [tutorial](https://www.youtube.com/watch?v=H3tnNVyCJfk) in case you h
 	What is shown (only while it actually plays; paused or stopped means no title):
 	- music played by `com.syu.media` (local files and USB): title and artist as the player reports them, or the file name with the `File name` setting,
 	- internet radio of `com.syu.media`: the station's name,
-	- FM / AM radio: the station's RDS name, otherwise the name `com.syu.media` keeps for it (its station logos), otherwise its frequency; the RDS text, when the station sends one, in place of the artist,
+	- FM / AM radio: the station's RDS name, otherwise the name `com.syu.media` keeps for it (its station logos), otherwise its frequency; the RDS text, when the station sends one, beside it (see below),
 	- Bluetooth audio from the phone: title and artist, when the phone sends them.
 
 	The widget's buttons control these sources: previous / play-pause / next for the music and internet radio players, the phone over BT and the radio (next / previous station of its list; play-pause switches the radio on and off). A tap on the widget opens the source's page in the stock media app; so does a button when the source is not running, as the app never starts one by itself. The title on the status bar only shows what plays.
 
-	Limitations: the covers of radio stations and of Bluetooth songs are not shown. The FYT 7870 is recognised by its chipset; other units keep working as before.
+	The widget also shows the logo of a radio station, the picture of an internet radio station and the cover of the Bluetooth song, as far as the unit lets the app read them (the standard variant needs access to all files for the radio logos). The FYT 7870 is recognised by its chipset.
+
+* Displaying the FM / AM radio (FYT units):
+
+	- `Show the radio` turns the station on and off, in the title and in the widget. It is on for the FYT 7870 and off for the other units (FYT 7862 and the like), whose radio is read from `com.syu.ms` once it is turned on. The widget's buttons then change the station and switch the radio on and off.
+	- `Station name beside the track`: when the station says what is on air (RDS text), the title shows the track and the station, by its name or, without one, by its frequency. A tap on the text of the option opens the order: `track - station`, `station - track` or `track (station)`. Turned off, only the track is shown. Without a track the station is always shown.
+
+	What an FYT 7862 can tell depends on its tuner: the station name and the track come only when RDS is turned on in the stock radio app and the tuner passes them to `com.syu.ms`. Otherwise the name comes from the files of the stock radio app: a logo `/sdcard/radio_logo/<Name>_<frequency>.png` (for example `RMF FM_98.8.png`) or the list `/sdcard/fmbd/fmbd.txt`. Without any of them the frequency is shown.
 
 ## Generating app in Android Studio
 
