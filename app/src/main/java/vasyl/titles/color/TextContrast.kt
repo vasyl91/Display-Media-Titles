@@ -10,12 +10,17 @@ import kotlin.math.roundToInt
  * unit tested.
  *
  * The title is one line that may lie on several backgrounds at once, so its area is cut into
- * slices about as wide as a letter or two, each with the background under it.
+ * slices narrower than a letter, each with the background under it: at the edge of an icon the
+ * colour changes with the background and not half a letter later.
  *
  * Rules:
  * - What can be read is a matter of lightness (CIE L*), and light letters on a medium background
  *   are read better than dark ones; the WCAG contrast ratio does not know that and puts black on
  *   dark pink. See [readability].
+ * - A slice may have several backgrounds one above the other (the edge of an icon). A colour counts
+ *   by how much of the slice it can be read on, up to [GOOD]: standing out even more on one part
+ *   does not make up for vanishing on another. It is measured against the better one of white and
+ *   black there, so one of these always reaches [GOOD].
  * - It takes [GOOD] to choose a colour and [KEEP] to keep the one shown. The gap between them
  *   keeps the title from flickering on a video.
  * - The user's own colour is used wherever it can be read, else white or black, whichever stands
@@ -28,7 +33,7 @@ object TextContrast {
     const val WHITE = 0xFFFFFFFF.toInt()
     const val BLACK = 0xFF000000.toInt()
 
-    /** The readability to choose a colour. White or black reach it on every background. */
+    /** The readability to choose a colour. On a plain background white or black always reach it. */
     const val GOOD = 60.0
 
     /** The readability below which the colour shown is replaced. */
@@ -44,32 +49,62 @@ object TextContrast {
     }
 
     /**
-     * The colours of the slices for their [backgrounds]; [shown] are the ones on screen (another
-     * number of them, or null, counts as none), [own] is the user's colour.
+     * The colours of the slices for their [backgrounds], [samples] of them for each slice in turn;
+     * [shown] are the ones on screen (another number of them, or null, counts as none), [own] is
+     * the user's colour.
      */
-    fun choose(backgrounds: IntArray, shown: IntArray?, own: Int): IntArray {
-        if (backgrounds.isEmpty()) return IntArray(0)
+    fun choose(backgrounds: IntArray, shown: IntArray?, own: Int, samples: Int = 1): IntArray {
+        val slices = Slices(backgrounds, samples)
+        if (slices.count == 0) return IntArray(0)
         val ownColor = own or BLACK
-        val current = shown?.takeIf { it.size == backgrounds.size }
+        val current = shown?.takeIf { it.size == slices.count }
 
         // The user's colour comes back only when it reads well again, on all of the line.
-        if (worst(ownColor, backgrounds) >= GOOD) return IntArray(backgrounds.size) { ownColor }
+        if (slices.worst(ownColor) >= GOOD) return IntArray(slices.count) { ownColor }
         val uniform = current?.first()?.takeIf { first -> current.all { it == first } }
-        if (uniform != null && worst(uniform, backgrounds) >= KEEP) return current
+        if (uniform != null && slices.worst(uniform) >= KEEP) return current
 
         val candidates = intArrayOf(ownColor, WHITE, BLACK)
-        candidates.firstOrNull { worst(it, backgrounds) >= GOOD }?.let { c -> return IntArray(backgrounds.size) { c } }
-        val best = candidates.maxBy { worst(it, backgrounds) }
-        if (worst(best, backgrounds) >= KEEP) return IntArray(backgrounds.size) { best }
+        candidates.firstOrNull { slices.worst(it) >= GOOD }?.let { c -> return IntArray(slices.count) { c } }
+        val best = candidates.maxBy { slices.worst(it) }
+        if (slices.worst(best) >= KEEP) return IntArray(slices.count) { best }
 
-        return IntArray(backgrounds.size) { i ->
-            val background = backgrounds[i]
+        return IntArray(slices.count) { i ->
             val now = current?.get(i)
             when {
-                now != null && readability(now, background) >= KEEP -> now
-                readability(ownColor, background) >= GOOD -> ownColor
-                else -> blackOrWhite(background)
+                now != null && slices.readability(now, i) >= KEEP -> now
+                slices.readability(ownColor, i) >= GOOD -> ownColor
+                slices.readability(WHITE, i) >= GOOD -> WHITE
+                else -> BLACK
             }
+        }
+    }
+
+    /** The backgrounds of the slices as lightness, worked out once for all the comparisons. */
+    private class Slices(backgrounds: IntArray, private val samples: Int) {
+
+        val count = backgrounds.size / samples
+        private val lightness = DoubleArray(count * samples) { lightness(backgrounds[it]) }
+        private val best = lightness(WHITE).let { white ->
+            val black = lightness(BLACK)
+            DoubleArray(count) { maxOf(score(white, it), score(black, it)) }
+        }
+
+        /** The readability of [color] on slice [i] next to the better one of white and black, up to [GOOD]. */
+        fun readability(color: Int, i: Int): Double = readable(lightness(color), i)
+
+        /** The readability of [color] where it is worst. */
+        fun worst(color: Int): Double {
+            val text = lightness(color)
+            return (0 until count).minOf { readable(text, it) }
+        }
+
+        private fun readable(text: Double, i: Int) = GOOD * minOf(1.0, score(text, i) / best[i])
+
+        private fun score(text: Double, i: Int): Double {
+            var sum = 0.0
+            for (at in i * samples until (i + 1) * samples) sum += minOf(GOOD, difference(text, lightness[at]))
+            return sum
         }
     }
 
@@ -81,12 +116,12 @@ object TextContrast {
     fun outlineFor(color: Int): Int = blackOrWhite(color)
 
     /** How well [text] reads on [background]: 0 (not at all) to 150 (white on black). */
-    fun readability(text: Int, background: Int): Double {
-        val difference = lightness(text) - lightness(background)
+    fun readability(text: Int, background: Int): Double = difference(lightness(text), lightness(background))
+
+    private fun difference(text: Double, background: Double): Double {
+        val difference = text - background
         return if (difference > 0) difference * LIGHT_TEXT else -difference
     }
-
-    private fun worst(color: Int, backgrounds: IntArray): Double = backgrounds.minOf { readability(color, it) }
 
     /** CIE L*: 0 (black) to 100 (white), even steps for the eye. */
     private fun lightness(color: Int): Double {
@@ -95,15 +130,16 @@ object TextContrast {
     }
 
     private fun luminance(color: Int): Double =
-        0.2126 * linear(color shr 16 and 0xFF) + 0.7152 * linear(color shr 8 and 0xFF) + 0.0722 * linear(color and 0xFF)
+        0.2126 * LINEAR[color shr 16 and 0xFF] + 0.7152 * LINEAR[color shr 8 and 0xFF] + 0.0722 * LINEAR[color and 0xFF]
 
-    private fun linear(channel: Int): Double {
-        val c = channel / 255.0
-        return if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+    /** The light of an sRGB channel, 0 to 1. */
+    private val LINEAR = DoubleArray(256) {
+        val c = it / 255.0
+        if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
     }
 
-    private const val SLICE_HEIGHTS = 0.75
-    private const val MAX_SLICES = 48
+    private const val SLICE_HEIGHTS = 0.35
+    private const val MAX_SLICES = 128
 }
 
 /**
@@ -114,27 +150,40 @@ object TextContrast {
  * - The pixels where the title's own letters are ([ink], drawn by the view for the moment of the
  *   screenshot) are left out, whatever their colour: so the answer does not depend on the colour
  *   shown, and the title cannot chase itself from white to black and back.
- * - The background of a slice is the middle one, by brightness, of its other pixels: a small
- *   bright icon does not count.
- * - A slice that is all letters gives the middle one of all its pixels.
+ * - The backgrounds of a slice are taken from its other pixels in the order of their brightness,
+ *   at even distances: each stands for as much of the slice as the others, and a single one is the
+ *   middle one.
+ * - A slice that is all letters gives those of all its pixels.
  */
 object BackgroundSlices {
 
-    /** @param ink for every pixel of [pixels] whether a letter covers it */
-    fun find(pixels: ScreenPixels, ink: BooleanArray, slices: Int): IntArray {
+    /**
+     * [samples] backgrounds for each of the [slices] in turn.
+     *
+     * @param ink for every pixel of [pixels] whether a letter covers it
+     */
+    fun find(pixels: ScreenPixels, ink: BooleanArray, slices: Int, samples: Int = 1): IntArray {
         require(ink.size == pixels.argb.size) { "${ink.size} for ${pixels.argb.size} pixels" }
         val count = slices.coerceIn(1, pixels.width)
-        return IntArray(slices) { i ->
+        val found = IntArray(slices * samples) { TextContrast.BLACK }
+        val histogram = IntArray(256)
+        val sample = IntArray(256)
+        for (i in 0 until slices) {
             val slice = min(i, count - 1)
             val from = pixels.width * slice / count
             val to = pixels.width * (slice + 1) / count
-            middle(pixels, from, to, ink) ?: middle(pixels, from, to, null) ?: TextContrast.BLACK
+            val free = count(pixels, from, to, ink, histogram, sample)
+            val total = if (free > 0) free else count(pixels, from, to, null, histogram, sample)
+            if (total > 0) pick(histogram, sample, total, found, i * samples, samples)
         }
+        return found
     }
 
-    private fun middle(pixels: ScreenPixels, from: Int, to: Int, ink: BooleanArray?): Int? {
-        val histogram = IntArray(256)
-        val sample = IntArray(256)
+    /** Sorts the pixels of a slice by brightness; the number of them, 0 when too few are free. */
+    private fun count(
+        pixels: ScreenPixels, from: Int, to: Int, ink: BooleanArray?, histogram: IntArray, sample: IntArray,
+    ): Int {
+        histogram.fill(0)
         var count = 0
         for (y in 0 until pixels.height) for (x in from until to) {
             val at = y * pixels.width + x
@@ -145,13 +194,18 @@ object BackgroundSlices {
             sample[luma] = pixel
             count++
         }
-        if (count < (to - from) * pixels.height * MIN_FREE || count == 0) return null
-        var left = (count + 1) / 2
+        return if (count < (to - from) * pixels.height * MIN_FREE) 0 else count
+    }
+
+    private fun pick(histogram: IntArray, sample: IntArray, total: Int, found: IntArray, at: Int, samples: Int) {
+        var passed = 0
+        var next = 0
         for (luma in 0..255) {
-            left -= histogram[luma]
-            if (left <= 0) return sample[luma] or TextContrast.BLACK
+            passed += histogram[luma]
+            while (next < samples && passed * 2L * samples >= total * (2L * next + 1)) {
+                found[at + next++] = sample[luma] or TextContrast.BLACK
+            }
         }
-        return null
     }
 
     private fun luma(color: Int): Int =

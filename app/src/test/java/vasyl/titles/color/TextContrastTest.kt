@@ -101,10 +101,42 @@ class TextContrastTest {
     }
 
     @Test
+    fun aSliceWithSeveralBackgroundsTakesTheColourReadOnMostOfIt() {
+        val iconBlue = 0xFF4E8DF5.toInt()
+        val night = 0xFF0E0E16.toInt()
+        // Both can be read on this blue, only black on the white below it.
+        assertArrayEquals(
+            intArrayOf(TextContrast.BLACK),
+            TextContrast.choose(intArrayOf(iconBlue, iconBlue, iconBlue, TextContrast.WHITE, TextContrast.WHITE), null, TextContrast.WHITE, 5),
+        )
+        // Nothing can be read on both of these: the larger part decides.
+        assertArrayEquals(
+            intArrayOf(TextContrast.WHITE, TextContrast.BLACK),
+            TextContrast.choose(
+                intArrayOf(night, night, night, TextContrast.WHITE, night) +
+                    intArrayOf(night, TextContrast.WHITE, TextContrast.WHITE, TextContrast.WHITE, TextContrast.WHITE),
+                null, TextContrast.WHITE, 5,
+            ),
+        )
+    }
+
+    @Test
+    fun aSmallBrightSpotDoesNotTakeTheUsersColourAway() {
+        val night = 0xFF0E0E16.toInt()
+        val yellow = 0xFFFFE000.toInt()
+        assertArrayEquals(
+            intArrayOf(yellow, yellow),
+            TextContrast.choose(
+                intArrayOf(night, night, night, night, TextContrast.WHITE) + IntArray(5) { night }, null, yellow, 5,
+            ),
+        )
+    }
+
+    @Test
     fun theSlicesFollowTheSizeOfTheLetters() {
-        assertEquals(20, TextContrast.sliceCount(450, 30))
-        assertEquals(1, TextContrast.sliceCount(20, 30))
-        assertEquals(48, TextContrast.sliceCount(5000, 30))
+        assertEquals(43, TextContrast.sliceCount(450, 30))
+        assertEquals(1, TextContrast.sliceCount(10, 30))
+        assertEquals(128, TextContrast.sliceCount(5000, 30))
         assertEquals(1, TextContrast.sliceCount(0, 0))
     }
 

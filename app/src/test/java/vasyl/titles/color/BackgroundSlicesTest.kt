@@ -45,6 +45,16 @@ class BackgroundSlicesTest {
     }
 
     @Test
+    fun severalBackgroundsOfASliceComeByTheirShare() {
+        // The lower two fifths are white, as at the edge of an icon.
+        val screen = pixels(20, 10) { _, y -> if (y < 6) blue else white }
+        assertArrayEquals(
+            intArrayOf(blue, blue, blue, white, white, blue, blue, blue, white, white),
+            BackgroundSlices.find(screen, BooleanArray(200), 2, 5),
+        )
+    }
+
+    @Test
     fun aSliceFullOfLettersStillHasAnAnswer() {
         val screen = pixels(10, 10) { _, _ -> blue }
         assertArrayEquals(intArrayOf(blue), BackgroundSlices.find(screen, BooleanArray(100) { true }, 1))
@@ -54,6 +64,7 @@ class BackgroundSlicesTest {
     fun moreSlicesThanPixelsAreAllFilled() {
         val found = BackgroundSlices.find(pixels(2, 1) { x, _ -> if (x == 0) black else white }, BooleanArray(2), 5)
         assertArrayEquals(intArrayOf(black, white, white, white, white), found)
+        assertEquals(15, BackgroundSlices.find(pixels(2, 1) { _, _ -> blue }, BooleanArray(2), 3, 5).count { it == blue })
     }
 
     @Test

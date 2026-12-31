@@ -135,8 +135,8 @@ class BackgroundColors(private val context: Context) {
             val slices = TextContrast.sliceCount(look.screen.width, view.lineHeight)
             // What is on screen was drawn a frame before the screenshot.
             val letters = inkOf(look, pixels, fromMs - FRAME_MS, toMs)
-            val backgrounds = BackgroundSlices.find(pixels, letters, slices)
-            val colors = TextContrast.choose(backgrounds, lastColors, ownColor)
+            val backgrounds = BackgroundSlices.find(pixels, letters, slices, SAMPLES)
+            val colors = TextContrast.choose(backgrounds, lastColors, ownColor, SAMPLES)
             if (!colors.contentEquals(lastColors)) {
                 Log.d(TAG, "on ${hex(backgrounds)} the title is ${hex(colors)}")
             }
@@ -185,13 +185,16 @@ class BackgroundColors(private val context: Context) {
         return if (screen.isValid) Look(screen, at[0], at[1]) else null
     }
 
+    /** Neighbours of one colour are written once. */
     private fun hex(colors: IntArray): String =
-        if (colors.all { it == colors[0] }) hex(colors[0]) else colors.joinToString(" ") { hex(it) }
+        colors.filterIndexed { i, color -> i == 0 || color != colors[i - 1] }.joinToString(" ") { hex(it) }
 
     private fun hex(color: Int): String = "#%06X".format(color and 0xFFFFFF)
 
     private companion object {
         const val TAG = "DmtBackground"
+        /** Backgrounds taken from each slice of the line. */
+        const val SAMPLES = 5
         const val FIRST_LOOK_MS = 60L
         const val INTERVAL_MS = 500L
         const val SLOW_INTERVAL_MS = 1_500L
