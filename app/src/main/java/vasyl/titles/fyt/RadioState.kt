@@ -3,24 +3,45 @@ package vasyl.titles.fyt
 /**
  * The FM / AM station tuned in, from com.syu.ms (radio module). Free of android.* and unit tested.
  *
- * Rules:
+ * Rules (the two lines of the FYT Launcher Mod's RadioLines, as title and artist):
  * - the radio plays exactly while the MCU's sound channel is the radio's (1);
- * - the title is the station's name (RDS PS), else its frequency ("FM 101.50"); the artist is the
- *   frequency with its unit when the station has a name, else empty;
- * - a new frequency drops the name of the station before;
+ * - the title names the station: its RDS name (PS), else the name com.syu.media keeps for the
+ *   frequency ([keptName], see [StationNames]), else the frequency ("FM 101.50");
+ * - the artist is the station's RDS text (RT, most often "artist - title" of what is on air), else
+ *   the frequency with its unit when the station has a name, else empty: the title already is the
+ *   frequency then;
+ * - a programme type ("News", "Pop M") is no RDS text, see [StockRds];
+ * - a new frequency drops everything known about the station before;
  * - without a frequency there is no title, so nothing is shown.
  */
-data class RadioState(val freq: Int = 0, val ps: String = "") {
+data class RadioState(
+    val freq: Int = 0,
+    val ps: String = "",
+    val text: String = "",
+    val keptName: String = "",
+) {
 
-    fun withFreq(newFreq: Int): RadioState = if (newFreq == freq) this else RadioState(newFreq, "")
+    fun withFreq(newFreq: Int): RadioState = if (newFreq == freq) this else RadioState(newFreq)
 
     fun withPs(newPs: String?): RadioState = copy(ps = newPs.orEmpty())
 
+    fun withText(newText: String?): RadioState = copy(text = newText.orEmpty())
+
+    /** The name kept for [forFreq]; an answer for a station tuned away from meanwhile is dropped. */
+    fun withKeptName(forFreq: Int, name: String?): RadioState =
+        if (forFreq == freq) copy(keptName = name.orEmpty()) else this
+
+    private val stationName: String?
+        get() = StockText.validTag(ps) ?: StockText.validTag(keptName)
+
     val title: String?
-        get() = if (freq <= 0) null else StockText.validTag(ps) ?: StockFreq.title(freq)
+        get() = if (freq <= 0) null else stationName ?: StockFreq.title(freq)
 
     val artist: String
-        get() = if (freq > 0 && StockText.validTag(ps) != null) StockFreq.titleWithUnit(freq) else ""
+        get() = when {
+            freq <= 0 -> ""
+            else -> StockRds.radioText(text) ?: if (stationName != null) StockFreq.titleWithUnit(freq) else ""
+        }
 
     /** Identifies the station for the track's path. */
     val key: String

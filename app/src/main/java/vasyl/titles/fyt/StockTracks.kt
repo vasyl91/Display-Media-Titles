@@ -34,10 +34,10 @@ object StockTracks {
     }
 
     fun bt(state: BtState, channel: Int, atMs: Long): FytTrack? {
-        val title = state.shownTitle ?: return null
+        val song = state.shown(atMs) ?: return null
         return FytTrack(
-            state.isPlaying(channel), title, state.shownArtist, StockText.validTag(state.album).orEmpty(),
-            state.key, 0L, 0L, FytOrigin.MEDIA_BT, atMs,
+            state.isPlaying(channel), song.title, song.artist, song.album, song.key, 0L, 0L,
+            FytOrigin.MEDIA_BT, atMs,
         )
     }
 

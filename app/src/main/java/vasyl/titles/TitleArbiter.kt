@@ -15,6 +15,8 @@ import android.media.session.PlaybackState
  *   ([Action.PAUSE_OTHER]). Not for the 7870's stock sources (only read; com.syu.media handles
  *   the audio focus itself), and not within the window after a session took the screen
  *   ([fytAllowed] false), where the FYT player's late "playing" is dropped altogether.
+ * - The same title with another artist (the radio's RDS text, a phone that sends the artist after
+ *   the title) is shown again in place: nothing is hidden, paused or checked for it.
  * - An update that brings another track and "paused" together (the end of a playlist) still takes
  *   the title on screen off.
  * - A com.syu.music title put on screen is checked against its sound ([Action.CHECK_SILENCE]).
@@ -83,8 +85,14 @@ class TitleArbiter {
      * @param sameTrackShown the title on screen is this track's (its title or file name)
      * @param is7870Stock the update came from a 7870 stock source
      * @param controllerState the attached session's play state, null without one
+     * @param otherArtist the title on screen is this track's, its artist is not any more
      */
-    fun onFytResolved(sameTrackShown: Boolean, is7870Stock: Boolean, controllerState: Int?): List<Action> {
+    fun onFytResolved(
+        sameTrackShown: Boolean,
+        is7870Stock: Boolean,
+        controllerState: Int?,
+        otherArtist: Boolean = false,
+    ): List<Action> {
         val actions = ArrayList<Action>(5)
         if (startPending && fytPlaying) {
             startPending = false
@@ -101,6 +109,8 @@ class TitleArbiter {
             actions += Action.WIDGET_PLAYING
             actions += Action.SHOW_FYT
             if (!is7870Stock) actions += Action.CHECK_SILENCE
+        } else if (fytPlaying && fytShown && fytAllowed && otherArtist) {
+            actions += Action.SHOW_FYT
         }
         if (!fytPlaying && (fytShown || wasShown)) {
             fytShown = false

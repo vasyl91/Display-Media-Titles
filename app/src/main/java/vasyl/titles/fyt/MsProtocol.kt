@@ -44,7 +44,10 @@ object MsProtocol {
     /** Radio module: frequency, ints[0] (FM in 10 kHz units, AM in kHz, see [StockFreq]). */
     const val RADIO_FREQ = 1
 
-    /** Radio module: the station name (RDS PS), strs[0]. Code 13 is the PTY on the 7870, not text. */
+    /** Radio module: the station's RDS text (RT; FinalRadio.U_RDS_TEXT), strs[0]; see [StockRds]. */
+    const val RADIO_TEXT = 13
+
+    /** Radio module: the station name (RDS PS), strs[0]. */
     const val RADIO_PS = 26
 
     /** BT module: title, artist and album of the phone's song, strs[0]. */
@@ -78,6 +81,6 @@ object MsProtocol {
 
     /** The codes registered per module. */
     val MAIN_CODES = intArrayOf(MAIN_APP_ID)
-    val RADIO_CODES = intArrayOf(RADIO_FREQ, RADIO_PS)
+    val RADIO_CODES = intArrayOf(RADIO_FREQ, RADIO_TEXT, RADIO_PS)
     val BT_CODES = intArrayOf(BT_TITLE, BT_ARTIST, BT_PLAY_STATE, BT_ALBUM)
 }

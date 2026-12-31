@@ -111,7 +111,9 @@ class NotificationListener : NotificationListenerService() {
         private const val FYT_PACKAGE = MusicService.MUSIC_PKG
 
         /** For these players the "artist" is the channel name, so only the title is displayed. */
-        private val YOUTUBE_PACKAGES = setOf("com.google.android.youtube", "app.revanced.android.youtube")
+        private val YOUTUBE_PACKAGES = setOf(
+            "com.google.android.youtube", "app.revanced.android.youtube", "app.rvx.android.youtube",
+        )
 
         private const val DEFAULT_STATUS_DELAY_MS = 2_000L
         private const val CONFIG_CHANGE_DELAY_MS = 500L
@@ -771,7 +773,8 @@ class NotificationListener : NotificationListenerService() {
         fytTotalMinutes = info.durationMs
         // The title on screen is this track's (a new track has to be applied again).
         val sameTrack = song == info.title || song == info.fileName
-        perform(arbiter.onFytResolved(sameTrack, info.origin.is7870Stock, currentState))
+        val otherArtist = sameTrack && source == SOURCE_FYT && artist != fytArtist(info)
+        perform(arbiter.onFytResolved(sameTrack, info.origin.is7870Stock, currentState, otherArtist))
     }
 
     private fun onFytRemove() {
@@ -982,25 +985,26 @@ class NotificationListener : NotificationListenerService() {
 
     private fun buildFytContent(): StatusContent? {
         val info = fytInfo ?: return null
-        // The file name only exists for a local file (a stream or a station has none).
-        val byFileName = prefs.getInt("fytData", 1) == 2 && info.localFile
-        val songText = if (byFileName) info.fileName else info.title
-        val artistText = when {
-            byFileName -> ""
-            info.artist.isBlank() || info.artist == "Unknown" -> info.album
-            else -> info.artist
-        }
         return StatusContent(
             source = SOURCE_FYT,
             // Excluded apps and the last player go by this package: com.syu.media on the 7870.
             packageName = if (info.origin.is7870Stock) SyuMediaProtocol.PACKAGE else FYT_PACKAGE,
-            song = songText,
-            artist = artistText,
+            song = if (showsFileName(info)) info.fileName else info.title,
+            artist = fytArtist(info),
             totalMs = info.durationMs.takeIf { it > 0 } ?: fytTotalMinutes,
             positionMs = fytCurMinutes,
             roundCover = true,
             loadCover = { loadFytCover(info) },
         )
+    }
+
+    /** The file name only exists for a local file (a stream or a station has none). */
+    private fun showsFileName(info: FytInfo): Boolean = prefs.getInt("fytData", 1) == 2 && info.localFile
+
+    private fun fytArtist(info: FytInfo): String = when {
+        showsFileName(info) -> ""
+        info.artist.isBlank() || info.artist == "Unknown" -> info.album
+        else -> info.artist
     }
 
     private fun buildControllerContent(): StatusContent? {

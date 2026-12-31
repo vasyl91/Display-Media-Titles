@@ -37,6 +37,16 @@ class TitleArbiterTest {
     }
 
     @Test
+    fun theSameTitleWithAnotherArtistIsShownInPlace() {
+        val a = TitleArbiter()
+        a.update(play = true, same = false, is7870 = true)
+        a.onFytUpdate(true)
+        assertEquals(listOf(Action.SHOW_FYT), a.onFytResolved(true, true, playing, otherArtist = true))
+        a.blockFyt()
+        assertEquals(emptyList<Action>(), a.onFytResolved(true, true, playing, otherArtist = true))
+    }
+
+    @Test
     fun aPauseTakesTheTitleOff() {
         val a = TitleArbiter()
         a.update(play = true, same = false)

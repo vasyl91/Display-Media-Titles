@@ -23,7 +23,8 @@ import vasyl.titles.FytTrack
  *   same as no track. While com.syu.media briefly reports no track (its placeholder), the last
  *   track of that player stays and only its play state follows.
  * - BT and the radio report title, artist and name in separate updates: they are published
- *   [DEBOUNCE_MS] after a burst of them, so an old artist is never shown with a new title.
+ *   [DEBOUNCE_MS] after the first of a burst, so an old artist is not shown with a new title.
+ * - The name of a station without RDS comes from [StationNames], asked while the radio is shown.
  * - A track is published when it changed, and once a second while it plays: after another app had
  *   the screen, the titles take an FYT source back only from its repeated "playing".
  * - Everything runs on one thread of its own; the bus is fed on the main thread.
@@ -77,6 +78,13 @@ object Stock7870Source {
         private val music = SyuMediaClient(app, StockKind.MEDIA_MUSIC, SyuMediaProtocol.ACTION_MUSIC, worker, players)
         private val online = SyuMediaClient(app, StockKind.MEDIA_ONLINE, SyuMediaProtocol.ACTION_ONLINE, worker, players)
         private val ms = MsToolkitClient(app, worker, MsListener())
+        private val stationNames = StationNames(app, worker) { freq, name ->
+            val named = radio.withKeptName(freq, name)
+            if (named != radio) {
+                radio = named
+                if (arbiter.shown == StockKind.RADIO) publishOverlaySoon()
+            }
+        }
 
         // worker thread only
         private val arbiter = Stock7870Arbiter()
@@ -102,6 +110,7 @@ object Stock7870Source {
             online.stop()
             ms.stop()
             worker.post {
+                stationNames.stop()
                 worker.removeCallbacks(repeat)
                 worker.removeCallbacks(overlayPublish)
                 if (published != null) {
@@ -184,7 +193,11 @@ object Stock7870Source {
                 val song = read.song?.takeUnless { it.isPlaceholder }
                 if (song != null) lastSong[read.kind] = song
                 lastRead[read.kind] = read
-                if (arbiter.onPlayerRead(read.kind, read.playing, read.sampledAtMs)) evaluate()
+                val before = arbiter.shown
+                if (arbiter.onPlayerRead(read.kind, read.playing, read.sampledAtMs)) {
+                    if (before == StockKind.RADIO) stationNames.onRadioHidden()
+                    evaluate()
+                }
             }
 
             override fun onGone(kind: StockKind) {
@@ -202,16 +215,20 @@ object Stock7870Source {
                     MsProtocol.MODULE_MAIN -> if (code == MsProtocol.MAIN_APP_ID && int != null) onChannel(int)
                     MsProtocol.MODULE_RADIO -> {
                         when (code) {
-                            MsProtocol.RADIO_FREQ -> if (int != null) radio = radio.withFreq(int)
+                            MsProtocol.RADIO_FREQ -> if (int != null && int != radio.freq) {
+                                radio = radio.withFreq(int)
+                                if (arbiter.shown == StockKind.RADIO) stationNames.request(int)
+                            }
                             MsProtocol.RADIO_PS -> radio = radio.withPs(str)
+                            MsProtocol.RADIO_TEXT -> radio = radio.withText(str)
                         }
                         if (arbiter.shown == StockKind.RADIO) publishOverlaySoon()
                     }
                     MsProtocol.MODULE_BT -> {
                         bt = when (code) {
-                            MsProtocol.BT_TITLE -> bt.copy(title = str)
-                            MsProtocol.BT_ARTIST -> bt.copy(artist = str)
-                            MsProtocol.BT_ALBUM -> bt.copy(album = str)
+                            MsProtocol.BT_TITLE -> bt.withTitle(str, SystemClock.elapsedRealtime())
+                            MsProtocol.BT_ARTIST -> bt.withArtist(str)
+                            MsProtocol.BT_ALBUM -> bt.withAlbum(str)
                             MsProtocol.BT_PLAY_STATE -> bt.copy(phonePlaying = int == 1)
                             else -> bt
                         }
@@ -221,11 +238,17 @@ object Stock7870Source {
             }
 
             private fun onChannel(channel: Int) {
+                val before = arbiter.shown
                 if (arbiter.onChannel(channel, SystemClock.elapsedRealtime())) {
                     val shown = arbiter.shown
                     Log.d(TAG, "channel $channel: $shown is shown")
+                    if (before == StockKind.RADIO) stationNames.onRadioHidden()
                     when (shown) {
-                        StockKind.RADIO -> ms.registerAgain(MsProtocol.MODULE_RADIO)
+                        StockKind.RADIO -> {
+                            ms.registerAgain(MsProtocol.MODULE_RADIO)
+                            stationNames.onRadioShown()
+                            stationNames.request(radio.freq)
+                        }
                         StockKind.MEDIA_BT -> ms.registerAgain(MsProtocol.MODULE_BT)
                         else -> client(shown)?.requestRefresh() // its last read may be old
                     }
