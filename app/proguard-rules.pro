@@ -31,6 +31,9 @@
 # (Context) or a no-arg constructor, in a process of its own.
 -keep class vasyl.titles.privileged.DmtShellService { <init>(...); *; }
 
+# app_process starts the root screen reader by its class name (ShellCommands.screenReaderLine).
+-keep class vasyl.titles.color.GrabMain { public static void main(java.lang.String[]); }
+
 # AppFilter.loadByName() instantiates the class named in R.string.app_filter_class via reflection.
 # Keeps every AppFilter implementation (in any package) with its name and no-arg constructor.
 -keep class * extends vasyl.titles.excludeapps.AppFilter { <init>(); }

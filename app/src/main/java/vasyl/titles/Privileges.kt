@@ -58,36 +58,27 @@ object Privileges {
      * Since Android 12 touches that pass through an untrusted overlay are blocked when the overlay is
      * more opaque than InputManager.maximumObscuringOpacityForTouch (0.8 by default), and the system
      * itself lowers the alpha of an untrusted FLAG_NOT_TOUCHABLE overlay to that limit
-     * (DisplayPolicy.adjustWindowParamsLw). A privileged window can instead be flagged as trusted
-     * overlay (hidden API, reachable for the system UID); if that is not possible the window alpha
-     * is capped.
+     * (DisplayPolicy.adjustWindowParamsLw).
      *
-     * A non-privileged overlay (TYPE_APPLICATION_OVERLAY, "standard" flavor) can't be trusted, so it is
-     * made touchable to stay fully opaque: touches inside its rectangle no longer reach the app below.
-     * That window lies below the status bar, so the status bar itself stays touchable. Only while the
-     * limit is full ([limitFull]: raised through Shizuku / root, see OverlayAlpha) does it stay
-     * not touchable, opaque and passing touches.
+     * Rules:
+     * - Touches pass in every flavor and mode: FLAG_NOT_TOUCHABLE is never taken off. The caption can
+     *   lie anywhere on the screen, so one that takes touches would block the app below it.
+     * - A privileged window is flagged as trusted overlay (hidden API, reachable for the system UID)
+     *   and keeps its full opacity.
+     * - Any other ("standard" flavor) is as opaque as the limit allows: 80 % by default, fully while
+     *   the limit is raised through Shizuku / root (OverlayAlpha).
      */
     fun applyOverlayTouchMode(
         context: Context,
         params: WindowManager.LayoutParams,
         privileged: Boolean,
-        limitFull: Boolean = false,
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        if (!privileged) {
-            params.flags = if (limitFull) {
-                params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            } else {
-                params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            }
-            return
-        }
-        if (markTrustedOverlay(params)) return
+        if (privileged && markTrustedOverlay(params)) return
         val maxOpacity = runCatching {
             context.getSystemService(InputManager::class.java)?.maximumObscuringOpacityForTouch
         }.getOrNull() ?: DEFAULT_MAX_OBSCURING_OPACITY
-        params.alpha = minOf(params.alpha, maxOpacity)
+        params.alpha = maxOpacity.coerceIn(0f, 1f)
     }
 
     private fun markTrustedOverlay(params: WindowManager.LayoutParams): Boolean = runCatching {

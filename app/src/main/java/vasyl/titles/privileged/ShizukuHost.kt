@@ -12,6 +12,9 @@ import android.util.Log
 import rikka.shizuku.Shizuku
 import vasyl.titles.BuildConfig
 import vasyl.titles.Privileges
+import vasyl.titles.color.ScreenPixels
+import vasyl.titles.color.ScreenReader
+import vasyl.titles.color.ScreenRegion
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -137,6 +140,36 @@ internal object ShizukuHost {
             reply.readInt() == 1
         } catch (e: Exception) { // RemoteException, a dead service
             Log.w(TAG, "Shizuku shell call failed: $e")
+            null
+        } finally {
+            reply.recycle()
+            data.recycle()
+        }
+    }
+
+    /**
+     * The pixels of [region], read by [DmtShellService]. Null when Shizuku cannot be used; without
+     * pixels when the screen cannot be read now. Not on the main thread.
+     */
+    fun grab(region: ScreenRegion): ScreenReader.Result? {
+        check(Looper.myLooper() != Looper.getMainLooper()) { "Shizuku calls block: not on the main thread" }
+        if (!hasPermission()) return null
+        val binder = awaitService() ?: return null
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(DmtShellService.DESCRIPTOR)
+            data.writeIntArray(region.toInts())
+            binder.transact(DmtShellService.TX_GRAB, data, reply, 0)
+            reply.readException()
+            val slow = reply.readInt() == 1
+            val width = reply.readInt()
+            val height = reply.readInt()
+            val argb = reply.createIntArray()
+            val pixels = if (width > 0 && argb != null) ScreenPixels(width, height, argb) else null
+            ScreenReader.Result(pixels, slow)
+        } catch (e: Exception) { // RemoteException, a dead service
+            Log.w(TAG, "Shizuku screen read failed: $e")
             null
         } finally {
             reply.recycle()

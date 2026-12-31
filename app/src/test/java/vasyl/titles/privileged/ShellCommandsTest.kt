@@ -49,6 +49,17 @@ class ShellCommandsTest {
     }
 
     @Test
+    fun theScreenReaderIsStartedFromTheAppsOwnApkOnly() {
+        assertEquals(
+            "CLASSPATH=/data/app/~~aB1_-==/$pkg-x9==/base.apk exec /system/bin/app_process /system/bin " +
+                "vasyl.titles.color.GrabMain",
+            ShellCommands.screenReaderLine("/data/app/~~aB1_-==/$pkg-x9==/base.apk"),
+        )
+        listOf("", "base.apk", "/data/a b.apk", "/data/x.apk; reboot", "/data/\$(id).apk", "/data/../x.apk", "/data/x")
+            .forEach { assertNull(it, ShellCommands.screenReaderLine(it)) }
+    }
+
+    @Test
     fun limitsAreWrittenPlainly() {
         assertEquals("1", ShellCommands.limitValue("1.0"))
         assertEquals("0.8", ShellCommands.limitValue("0.8"))

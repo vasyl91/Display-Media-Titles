@@ -36,6 +36,8 @@ enum class ShellOp {
  *   [OBSCURING_LIMIT_KEY].
  * - Every word of a command is checked to be a plain name or number, so it can be passed to
  *   "su -c" as one line without any shell quoting.
+ * - The one other line is [screenReaderLine]: the app's own class (vasyl.titles.color.GrabMain)
+ *   from the app's own APK, for "Match the background" with root.
  */
 object ShellCommands {
 
@@ -43,6 +45,8 @@ object ShellCommands {
 
     private val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
     private val WORD = Regex("[A-Za-z0-9_.+/:-]+")
+    private val INSTALLED_APK = Regex("(/[A-Za-z0-9_.+=~-]+)+\\.apk")
+    private const val SCREEN_READER = "vasyl.titles.color.GrabMain"
 
     /**
      * The command for [op], words as for ProcessBuilder (binaries by absolute path); null when
@@ -68,6 +72,14 @@ object ShellCommands {
         }
         return words.takeIf { list -> list.all { WORD.matches(it) } }
     }
+
+    /** Starts the screen reader from [apk], the app's own; null when that is no plain path. */
+    fun screenReaderLine(apk: String): String? =
+        if (INSTALLED_APK.matches(apk) && ".." !in apk) {
+            "CLASSPATH=$apk exec /system/bin/app_process /system/bin $SCREEN_READER"
+        } else {
+            null
+        }
 
     /** The same command as one line for "su -c". */
     fun commandLine(argv: List<String>): String = argv.joinToString(" ")

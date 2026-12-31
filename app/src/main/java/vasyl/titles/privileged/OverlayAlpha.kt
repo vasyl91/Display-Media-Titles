@@ -28,7 +28,7 @@ import vasyl.titles.privileged.ObscuringLimitPolicy.Route
  *   setting, and a look every minute).
  * - The writes run on PrivilegedShell's thread; the preferences are written there with commit().
  * - After a raise, and after a restore, [listener] hears on the main thread whether the limit is
- *   full: the title's window lets touches through at full opacity only while it is.
+ *   full: the title's window takes its opacity from the limit, so that touches always pass.
  */
 object OverlayAlpha {
 
@@ -64,10 +64,6 @@ object OverlayAlpha {
             main.postDelayed(this, CHECK_INTERVAL_MS)
         }
     }
-
-    /** The limit is at least 1 now: a not-touchable title keeps its full opacity. Any thread. */
-    fun isLimitFull(context: Context): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && currentLimit(context) >= 1f
 
     /** Whether the limit is handled here: standard flavor, Android 12+, the option on. */
     fun isWanted(context: Context): Boolean =

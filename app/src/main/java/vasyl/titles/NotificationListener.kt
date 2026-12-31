@@ -51,12 +51,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import vasyl.titles.color.BackgroundColors
+import vasyl.titles.color.TextContrast
 import vasyl.titles.excludeapps.AppScope
 import vasyl.titles.device.DeviceIdentity
 import vasyl.titles.fyt.Stock7870Source
 import vasyl.titles.fyt.StockText
 import vasyl.titles.fyt.SyuMediaProtocol
 import vasyl.titles.helpers.Helpers
+import vasyl.titles.overlay.CaptionBox
+import vasyl.titles.overlay.OverlayStyle
 import vasyl.titles.privileged.OverlayAlpha
 import vasyl.titles.helpers.MarqueeDrawView
 import vasyl.titles.receivers.PhoneListener
@@ -84,8 +88,10 @@ import kotlin.math.roundToInt
  *    com.syu.media's own session (no metadata) is left out.
  *
  * Which of them is shown: [TitleArbiter] decides for the FYT player, [PlaybackStates] says what a
- * session's state means; only what plays is shown. In the standard flavor with "Use Shizuku /
- * root" on, [vasyl.titles.privileged.OverlayAlpha] keeps the title fully opaque while touches pass.
+ * session's state means; only what plays is shown.
+ *
+ * Touches always pass through the title. In the standard flavor on Android 12+ that costs it a
+ * fifth of its opacity, unless "Use Shizuku / root" is on ([vasyl.titles.privileged.OverlayAlpha]).
  *
  * Threading: everything that touches state or windows runs on the main thread. File access, bitmap
  * decoding and scaling run on [Dispatchers.IO] inside [scope], which only lives between
@@ -95,7 +101,6 @@ class NotificationListener : NotificationListenerService() {
 
     companion object {
         /** Outlined used to be a typeface of its own (value 4); it is now a separate option. */
-        private const val LEGACY_TYPEFACE_OUTLINED = 4
         private const val TAG = "NotificationListener"
         private const val PREFS = "savedPrefs"
         private const val EXCLUDE_PREFS = "ExcludeAppsPrefs"
@@ -150,6 +155,7 @@ class NotificationListener : NotificationListenerService() {
 
         @Volatile private var instanceRef: WeakReference<NotificationListener>? = null
         @Volatile private var cacheTrimmed = false
+        private var placementEditorOpen = false // main thread only
 
         fun setInstance(instance: NotificationListener) {
             instanceRef = WeakReference(instance)
@@ -179,9 +185,18 @@ class NotificationListener : NotificationListenerService() {
         }
 
         /**
-         * Display settings changed (titles on/off, artist, FYT title source, excluded apps): the
-         * current player is re-evaluated immediately instead of after the usual delay.
+         * The placement editor is open: it draws the caption itself, so the window stays unseen
+         * (but goes on following the player). Closed, the window or a preview appears at the new
+         * place. Main thread.
          */
+        @JvmStatic
+        fun setPlacementEditorOpen(open: Boolean) {
+            if (placementEditorOpen == open) return
+            placementEditorOpen = open
+            val service = instanceRef?.get() ?: return
+            if (open) service.overlayView?.visibility = View.INVISIBLE else service.onPlacementEditorClosed()
+        }
+
         /**
          * "Use Shizuku / root" was turned on or off: a title on screen gets the touch opacity limit
          * raised, or the limit goes back at once. Safe to call from any thread.
@@ -199,6 +214,10 @@ class NotificationListener : NotificationListenerService() {
             }
         }
 
+        /**
+         * Display settings changed (titles on/off, artist, FYT title source, excluded apps): the
+         * current player is re-evaluated immediately instead of after the usual delay.
+         */
         @JvmStatic
         fun refreshNow() {
             val service = instanceRef?.get() ?: return
@@ -236,12 +255,13 @@ class NotificationListener : NotificationListenerService() {
     private var is7870 = false
     private var relayIgnoredLogged = false
     private var overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-    private var statusBarHeight = 0
     private var overlayView: View? = null
     /** The layout of [overlayView], for switching its touch mode when the opacity limit changes. */
     private var overlayParams: WindowManager.LayoutParams? = null
     private val obscuringLimitListener: (Boolean) -> Unit = { full -> onObscuringLimitChanged(full) }
     private var overlaySpec: OverlaySpec? = null
+    /** "Match the background": colours the text of [overlayView] while it is on screen. */
+    private val backgroundColors by lazy { BackgroundColors(applicationContext) }
     /** Track shown by [overlayView]; null when nothing or only the settings preview is on screen. */
     private var displayedContent: StatusContent? = null
     private var previewShowing = false
@@ -313,7 +333,6 @@ class NotificationListener : NotificationListenerService() {
         listenerComponent = ComponentName(this, NotificationListener::class.java)
         privileged = Privileges.canUseSystemOverlay(this)
         overlayType = Privileges.overlayWindowType(this)
-        statusBarHeight = readStatusBarHeight()
         mediaSessionManager = getSystemService(MediaSessionManager::class.java)
         audioManager = getSystemService(AudioManager::class.java)
 
@@ -371,7 +390,6 @@ class NotificationListener : NotificationListenerService() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!connected) return
-        statusBarHeight = readStatusBarHeight()
         removeWindowView()
         setDefaultStatus(CONFIG_CHANGE_DELAY_MS)
     }
@@ -1082,7 +1100,7 @@ class NotificationListener : NotificationListenerService() {
 
     /** Shows [content] with the current settings (no-op if exactly this is already on screen). */
     private fun showOverlay(content: StatusContent) {
-        val style = readOverlayStyle()
+        val style = OverlayStyle.read(this, prefs)
         if (!addOverlay(style, buildDisplayText(content, style.displayArtist))) return
         displayedContent = content
         // A real title always replaces the settings preview (e.g. a track change during it).
@@ -1106,10 +1124,15 @@ class NotificationListener : NotificationListenerService() {
         }
     }
 
+    private fun onPlacementEditorClosed() {
+        overlayView?.visibility = View.VISIBLE // stays when the place is the same
+        onAppearanceChanged()
+    }
+
     private fun showPreview() {
         val scope = scope ?: return
         if (!prefs.getBoolean("titles_box", true)) return // titles are switched off: nothing to preview
-        val style = readOverlayStyle()
+        val style = OverlayStyle.read(this, prefs)
         if (!addOverlay(style, previewText(style))) return
         displayedContent = null
         previewShowing = true
@@ -1125,71 +1148,8 @@ class NotificationListener : NotificationListenerService() {
     private fun previewText(style: OverlayStyle): String {
         val unit = getString(R.string.overlay_preview_text) + PREVIEW_SEPARATOR
         val unitWidth = MarqueeDrawView.measureText(this, unit, style.size.toFloat(), style.typeface, style.ttfFile)
-        val repeats = if (unitWidth > 0f) ceil(style.width * PREVIEW_MIN_WIDTH_FACTOR / unitWidth).toInt() else 1
+        val repeats = if (unitWidth > 0f) ceil(style.box.width * PREVIEW_MIN_WIDTH_FACTOR / unitWidth).toInt() else 1
         return unit.repeat(repeats.coerceIn(1, 50)).removeSuffix(PREVIEW_SEPARATOR)
-    }
-
-    private fun readOverlayStyle(): OverlayStyle {
-        val res = resources
-        val landscape = res.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val screenWidth = res.displayMetrics.widthPixels
-        val marginDefault = prefs.getInt("marginPercentage", (screenWidth * 0.1275).toInt())
-        val widthDefault = prefs.getInt("widthPercentage", (screenWidth * 0.45).toInt())
-        val marginLeft = prefs.getInt(if (landscape) "margin_landscape" else "margin_portrait", marginDefault)
-        val width = prefs.getInt(if (landscape) "width_landscape" else "width_portrait", widthDefault)
-            .coerceAtLeast(1)
-        val up = prefs.getInt("up", 0)
-        val down = prefs.getInt("down", 0)
-        val size = prefs.getInt("size", 16)
-        var typeface = prefs.getInt("typeface", 0)
-        var outlined = prefs.getBoolean("typeface_outlined", false)
-        if (typeface == LEGACY_TYPEFACE_OUTLINED) { // outlined used to be a typeface of its own
-            typeface = 0
-            outlined = true
-            prefs.edit { putInt("typeface", 0).putBoolean("typeface_outlined", true) }
-        }
-        val ttfUp = prefs.getInt("ttf_up", 0)
-        val ttfDown = prefs.getInt("ttf_down", 0)
-
-        var ttfFile: File? = null
-        if (typeface == 3) {
-            val file = prefs.getString("typeface_ttf", null)?.let(::File)
-            if (file != null && file.isFile) {
-                ttfFile = file
-            } else {
-                typeface = 0
-                prefs.edit { putInt("typeface", 0) }
-            }
-        }
-
-        val height = when {
-            ttfFile != null -> statusBarHeight + size * 2.5f
-            size > 22 -> (statusBarHeight + size).toFloat()
-            else -> statusBarHeight.toFloat()
-        }.roundToInt().coerceAtLeast(1)
-
-        return OverlayStyle(
-            width = width,
-            height = height,
-            marginLeft = marginLeft,
-            yOffset = when {
-                down > 0 -> down
-                up > 0 -> -up
-                else -> 0
-            },
-            size = size,
-            typeface = typeface,
-            outlined = outlined,
-            ttfFile = ttfFile,
-            ttfOffset = when {
-                ttfDown > 0 -> ttfDown.toFloat()
-                ttfUp > 0 -> -ttfUp.toFloat()
-                else -> 0f
-            },
-            textColor = parseColorOr(prefs.getString("color", "#FFFFFF"), Color.WHITE),
-            bgColor = parseColorOr(prefs.getString("bg_color", "transparent"), Color.TRANSPARENT),
-            displayArtist = prefs.getBoolean("artist_box", true),
-        )
     }
 
     /**
@@ -1198,20 +1158,24 @@ class NotificationListener : NotificationListenerService() {
      */
     private fun addOverlay(style: OverlayStyle, text: String): Boolean {
         val pixelFormat = if (Color.alpha(style.bgColor) == 0) PixelFormat.RGBA_8888 else PixelFormat.OPAQUE
-        val params = WindowManager.LayoutParams(style.width, style.height, overlayType, OVERLAY_FLAGS, pixelFormat).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = style.marginLeft
-            y = style.yOffset
+        val box = style.box
+        val params = WindowManager.LayoutParams(box.width, box.height, overlayType, OVERLAY_FLAGS, pixelFormat).apply {
+            gravity = Gravity.TOP or Gravity.LEFT // the box counts from the left in every language
+            x = box.left
+            y = box.top
             title = "DisplayMediaTitles"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
+            if (style.isFree && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = 0 // counted from the display's corner, not from inside a side bar
+            }
         }
-        Privileges.applyOverlayTouchMode(this, params, privileged, OverlayAlpha.isLimitFull(this))
+        Privileges.applyOverlayTouchMode(this, params, privileged)
 
         val spec = OverlaySpec(
-            text, style.width, style.height, style.marginLeft, style.yOffset, overlayType, style.textColor,
-            style.bgColor, style.size, style.typeface, style.outlined, style.ttfFile?.path, style.ttfOffset, params.alpha
+            text, box, style.isFree, overlayType, style.textColor, style.bgColor, style.matchBackground,
+            style.size, style.typeface, style.outlined, style.ttfFile?.path, style.ttfOffset, params.alpha
         )
         val shown = overlayView
         val shownSpec = overlaySpec
@@ -1226,20 +1190,11 @@ class NotificationListener : NotificationListenerService() {
 
         val view = MarqueeDrawView(applicationContext).apply {
             setText(text)
-            setTextColor(style.textColor)
-            setTextSizeSp(style.size.toFloat())
-            setBgColorInt(style.bgColor, 0f)
-            if (style.ttfFile != null) {
-                setTypefaceFile(style.ttfFile)
-                translationY = style.ttfOffset
-            } else {
-                setTypefaceFile(null)
-                setTypefaceMode(style.typeface)
-            }
-            setOutlined(style.outlined)
+            style.applyTo(this)
             enableScroll(true)
             background = null
             alpha = 1f
+            visibility = if (placementEditorOpen) View.INVISIBLE else View.VISIBLE
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
         }
 
@@ -1250,6 +1205,7 @@ class NotificationListener : NotificationListenerService() {
             overlaySpec = spec
             // Standard flavor with "Use Shizuku / root": the touch opacity limit goes to 1.
             OverlayAlpha.onWindowShown(this)
+            if (style.matchBackground) matchBackground(view, style)
             true
         } catch (e: WindowManager.BadTokenException) {
             Log.e(TAG, "Overlay rejected (missing overlay permission?)", e)
@@ -1257,6 +1213,15 @@ class NotificationListener : NotificationListenerService() {
         } catch (e: RuntimeException) { // SecurityException, IllegalStateException
             Log.e(TAG, "Cannot add the overlay", e)
             false
+        }
+    }
+
+    /** Gives the text of [view] a colour that can be read on what lies under it, now and later. */
+    private fun matchBackground(view: MarqueeDrawView, style: OverlayStyle) {
+        if (Color.alpha(style.bgColor) == 0) {
+            backgroundColors.start(view, style.textColor)
+        } else { // the caption's own background never changes
+            view.setSliceColors(TextContrast.choose(intArrayOf(style.bgColor), null, style.textColor))
         }
     }
 
@@ -1276,19 +1241,20 @@ class NotificationListener : NotificationListenerService() {
     }
 
     /**
-     * The touch opacity limit changed (OverlayAlpha): the standard flavor's window lets touches
-     * through at full opacity only while it is full, otherwise it is touchable to stay opaque.
+     * The touch opacity limit changed (OverlayAlpha): the standard flavor's window is as opaque as
+     * it allows. Touches pass through it either way.
      */
     private fun onObscuringLimitChanged(full: Boolean) {
         val view = overlayView ?: return
         val params = overlayParams ?: return
         if (privileged || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val before = params.flags
-        Privileges.applyOverlayTouchMode(this, params, privileged, full)
-        if (params.flags == before) return
+        val before = params.alpha
+        Privileges.applyOverlayTouchMode(this, params, privileged)
+        if (params.alpha == before) return
         try {
             windowManager.updateViewLayout(view, params)
-            Log.i(TAG, "Overlay ${if (full) "lets touches through" else "takes touches"}: limit ${if (full) "full" else "below 1"}")
+            overlaySpec = overlaySpec?.copy(alpha = params.alpha) // the next title keeps this window
+            Log.i(TAG, "Overlay opacity $before -> ${params.alpha}: limit ${if (full) "full" else "below 1"}")
         } catch (e: RuntimeException) {
             Log.w(TAG, "Cannot update the overlay's touch mode", e)
         }
@@ -1304,6 +1270,7 @@ class NotificationListener : NotificationListenerService() {
         overlayView = null
         overlayParams = null
         overlaySpec = null
+        backgroundColors.stop()
         OverlayAlpha.onWindowHidden(this)
         try {
             windowManager.removeViewImmediate(view)
@@ -1506,11 +1473,6 @@ class NotificationListener : NotificationListenerService() {
     }
 
     @SuppressLint("DiscouragedApi", "InternalInsetResource")
-    private fun readStatusBarHeight(): Int {
-        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) resources.getDimensionPixelSize(id) else 0
-    }
-
     private fun trimCacheOnce() {
         if (cacheTrimmed) return
         cacheTrimmed = true
@@ -1560,30 +1522,14 @@ class NotificationListener : NotificationListenerService() {
         val localFile: Boolean,
     )
 
-    private class OverlayStyle(
-        val width: Int,
-        val height: Int,
-        val marginLeft: Int,
-        val yOffset: Int,
-        val size: Int,
-        val typeface: Int,
-        val outlined: Boolean,
-        val ttfFile: File?,
-        val ttfOffset: Float,
-        val textColor: Int,
-        val bgColor: Int,
-        val displayArtist: Boolean,
-    )
-
     private data class OverlaySpec(
         val text: String,
-        val width: Int,
-        val height: Int,
-        val x: Int,
-        val y: Int,
+        val box: CaptionBox,
+        val isFree: Boolean,
         val type: Int,
         val textColor: Int,
         val bgColor: Int,
+        val matchBackground: Boolean,
         val textSize: Int,
         val typeface: Int,
         val outlined: Boolean,
@@ -1683,14 +1629,4 @@ private fun String?.validTag(): String? {
         return null
     }
     return value
-}
-
-private fun parseColorOr(value: String?, fallback: Int): Int {
-    if (value.isNullOrBlank()) return fallback
-    if (value.equals("transparent", ignoreCase = true)) return Color.TRANSPARENT
-    return try {
-        Color.parseColor(value)
-    } catch (e: IllegalArgumentException) {
-        fallback
-    }
 }

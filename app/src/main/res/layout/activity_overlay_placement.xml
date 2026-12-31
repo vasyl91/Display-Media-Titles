@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:layoutDirection="ltr">
+
+    <vasyl.titles.overlay.OverlayPlacementView
+        android:id="@+id/placement_canvas"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- The arrows move the caption by one pixel; a double tap on the canvas hides the bar. -->
+    <LinearLayout
+        android:id="@+id/placement_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@color/primaryDark"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp">
+
+        <Button
+            android:id="@+id/placement_left"
+            style="@style/PlacementArrow"
+            android:contentDescription="@string/placement_left"
+            android:text="\u2190" />
+
+        <Button
+            android:id="@+id/placement_up"
+            style="@style/PlacementArrow"
+            android:contentDescription="@string/up"
+            android:text="\u2191" />
+
+        <Button
+            android:id="@+id/placement_down"
+            style="@style/PlacementArrow"
+            android:contentDescription="@string/down"
+            android:text="\u2193" />
+
+        <Button
+            android:id="@+id/placement_right"
+            style="@style/PlacementArrow"
+            android:contentDescription="@string/placement_right"
+            android:text="\u2192" />
+
+        <Button
+            android:id="@+id/placement_default"
+            style="@style/PlacementButton"
+            android:text="@string/placement_default" />
+
+        <Button
+            android:id="@+id/placement_confirm"
+            style="@style/PlacementButton"
+            android:text="@string/placement_confirm" />
+    </LinearLayout>
+</FrameLayout>

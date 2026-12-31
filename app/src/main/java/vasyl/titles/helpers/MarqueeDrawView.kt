@@ -3,14 +3,18 @@ package vasyl.titles.helpers
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.View
+import vasyl.titles.color.TextContrast
 import java.io.File
+import kotlin.math.ceil
 
 /**
  * Single line text with a continuous marquee, used as the titles overlay.
@@ -32,7 +36,15 @@ class MarqueeDrawView @JvmOverloads constructor(
         strokeWidth = 5f
         color = Color.BLACK
     }
+    private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL_AND_STROKE
+        color = Color.BLACK
+    }
     private var isOutlined = false
+    private var textColor = Color.WHITE
+
+    /** The colours of the text along the view, from [setSliceColors]; null: [textColor]. */
+    private var sliceColors: IntArray? = null
     private var tf: Typeface? = null
     private var text: String = ""
     private var offsetX = 0f
@@ -58,8 +70,7 @@ class MarqueeDrawView @JvmOverloads constructor(
     private val scrollFrame = object : Runnable {
         override fun run() {
             if (!scrolling) return
-            val elapsed = SystemClock.uptimeMillis() - scrollStartTime
-            offsetX = (elapsed % scrollCycleMs).toFloat() / scrollCycleMs * scrollDistance
+            offsetX = scrolledBy(SystemClock.uptimeMillis())
             invalidate()
             postOnAnimation(this)
         }
@@ -83,8 +94,49 @@ class MarqueeDrawView @JvmOverloads constructor(
     }
 
     fun setTextColor(color: Int) {
-        paint.color = color
+        textColor = color
+        applyColors()
+    }
+
+    /**
+     * Colours the text by where it is on the view instead of [setTextColor]: the width is cut into
+     * equal slices, each with one of [colors] (the colour changes over a short stretch between
+     * two), and the outline gets the opposite one. Null goes back to the one colour.
+     */
+    fun setSliceColors(colors: IntArray?) {
+        val new = colors?.takeIf { it.isNotEmpty() }
+        if (new.contentEquals(sliceColors)) return
+        sliceColors = new?.copyOf()
+        applyColors()
+    }
+
+    private fun applyColors() {
+        val slices = sliceColors
+        if (slices == null) {
+            paint.shader = null
+            strokePaint.shader = null
+            paint.color = textColor
+            strokePaint.color = Color.BLACK
+        } else {
+            applySlices(paint, slices)
+            applySlices(strokePaint, IntArray(slices.size) { TextContrast.outlineFor(slices[it]) })
+        }
         invalidate()
+    }
+
+    private fun applySlices(target: Paint, colors: IntArray) {
+        target.color = colors[0] // with a shader only its alpha counts
+        target.shader = if (width <= 0 || colors.all { it == colors[0] }) null else sliceShader(colors)
+    }
+
+    private fun sliceShader(colors: IntArray): LinearGradient {
+        val stops = IntArray(colors.size * 2) { colors[it / 2] }
+        val positions = FloatArray(colors.size * 2) { i ->
+            val slice = i / 2
+            val inset = if (i % 2 == 0) SLICE_BLEND else 1f - SLICE_BLEND
+            (slice + inset) / colors.size
+        }
+        return LinearGradient(0f, 0f, width.toFloat(), 0f, stops, positions, Shader.TileMode.CLAMP)
     }
 
     fun setTextSizeSp(sizeSp: Float) {
@@ -179,7 +231,10 @@ class MarqueeDrawView @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w != oldw) restartMarqueeIfNeeded()
+        if (w != oldw) {
+            restartMarqueeIfNeeded()
+            if (sliceColors != null) applyColors()
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -191,6 +246,11 @@ class MarqueeDrawView @JvmOverloads constructor(
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         }
 
+        drawText(canvas, offsetX, if (isOutlined) strokePaint else null, paint)
+    }
+
+    /** Draws the text as it is when it has scrolled by [offset], [stroke] below [fill]. */
+    private fun drawText(canvas: Canvas, offset: Float, stroke: Paint?, fill: Paint) {
         if (text.isEmpty()) return
 
         val textWidth = textWidth()
@@ -199,18 +259,47 @@ class MarqueeDrawView @JvmOverloads constructor(
 
         if (!scrolling || textWidth <= (width - paddingLeft - paddingRight)) {
             // not scrolling, draw at start
-            if (isOutlined) canvas.drawText(text, paddingLeft.toFloat(), centerY, strokePaint)
-            canvas.drawText(text, paddingLeft.toFloat(), centerY, paint)
+            if (stroke != null) canvas.drawText(text, paddingLeft.toFloat(), centerY, stroke)
+            canvas.drawText(text, paddingLeft.toFloat(), centerY, fill)
         } else {
             // scrolling - draw text repeatedly for continuous marquee
-            var x = paddingLeft.toFloat() - offsetX
+            var x = paddingLeft.toFloat() - offset
             while (x < width.toFloat()) {
-                if (isOutlined) canvas.drawText(text, x, centerY, strokePaint)
-                canvas.drawText(text, x, centerY, paint)
+                if (stroke != null) canvas.drawText(text, x, centerY, stroke)
+                canvas.drawText(text, x, centerY, fill)
                 x += textWidth + spacing
             }
         }
     }
+
+    /** The height of the line of text, at the top of the view. */
+    val lineHeight: Int
+        get() = textBoxHeight()
+
+    /**
+     * Draws where the letters (and their outline) were on screen between [fromMs] and [toMs]
+     * (uptime), a little larger than they are. For telling the text from what lies under it.
+     */
+    fun drawInk(canvas: Canvas, fromMs: Long, toMs: Long) {
+        inkPaint.typeface = paint.typeface
+        inkPaint.textSize = paint.textSize
+        inkPaint.strokeWidth = INK_MARGIN_PX * 2 + if (isOutlined) strokePaint.strokeWidth else 0f
+        if (!scrolling) {
+            drawText(canvas, 0f, null, inkPaint)
+            return
+        }
+        // The text moved meanwhile: drawn at every place it had, INK_MARGIN_PX apart.
+        val from = scrolledBy(fromMs)
+        val moved = scrollDistance * (toMs - fromMs).coerceAtLeast(0L) / scrollCycleMs
+        val steps = ceil(moved / INK_MARGIN_PX).toInt().coerceIn(0, MAX_INK_STEPS)
+        for (i in 0..steps) {
+            val offset = from + if (steps == 0) 0f else moved * i / steps
+            drawText(canvas, offset % scrollDistance, null, inkPaint)
+        }
+    }
+
+    private fun scrolledBy(uptimeMs: Long): Float =
+        ((uptimeMs - scrollStartTime).coerceAtLeast(0L) % scrollCycleMs).toFloat() / scrollCycleMs * scrollDistance
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -272,6 +361,11 @@ class MarqueeDrawView @JvmOverloads constructor(
     }
 
     companion object {
+        /** The part of a slice at each end over which its colour changes to the next one's. */
+        private const val SLICE_BLEND = 0.15f
+        private const val INK_MARGIN_PX = 1.5f
+        private const val MAX_INK_STEPS = 24
+
         // Last loaded custom font (main thread only).
         private var cachedFontKey: String? = null
         private var cachedFont: Typeface? = null
@@ -281,11 +375,21 @@ class MarqueeDrawView @JvmOverloads constructor(
          * (typefaceMode 0 = normal, 1 = bold, 2 = italic; a font file takes precedence).
          */
         fun measureText(context: Context, text: String, sizeSp: Float, typefaceMode: Int, ttfFile: File?): Float {
+            return paintOf(context, sizeSp, typefaceMode, ttfFile).measureText(text)
+        }
+
+        /** Height in px of a line drawn with the given style. */
+        fun lineHeight(context: Context, sizeSp: Float, typefaceMode: Int, ttfFile: File?): Int {
+            val metrics = paintOf(context, sizeSp, typefaceMode, ttfFile).fontMetricsInt
+            return metrics.bottom - metrics.top
+        }
+
+        private fun paintOf(context: Context, sizeSp: Float, typefaceMode: Int, ttfFile: File?): Paint {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
             paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, context.resources.displayMetrics)
             paint.typeface = ttfFile?.takeIf { it.isFile }?.let { loadTypeface(it) }
                 ?: Typeface.create(Typeface.DEFAULT, styleOf(typefaceMode))
-            return paint.measureText(text)
+            return paint
         }
 
         private fun styleOf(mode: Int): Int = when (mode) {

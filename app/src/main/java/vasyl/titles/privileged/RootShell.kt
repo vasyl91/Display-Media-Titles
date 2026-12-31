@@ -3,6 +3,7 @@ package vasyl.titles.privileged
 import android.os.Looper
 import android.util.Log
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -56,6 +57,28 @@ internal object RootShell {
             false
         } finally {
             process?.destroy()
+        }
+    }
+
+    /** Starts "su -c [line]" (a line of [ShellCommands]) and leaves it running; null without su. */
+    fun start(line: String): Process? {
+        notOnMain()
+        if (!isAvailable()) return null
+        return try {
+            ProcessBuilder("su", "-c", line).start().also { process ->
+                // What the command says about itself must not fill the pipe and stop it.
+                Thread({ logErrors(process) }, "DmtSuErrors").apply { isDaemon = true }.start()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "su failed: $line: $e")
+            null
+        }
+    }
+
+    private fun logErrors(process: Process) {
+        try {
+            process.errorStream.bufferedReader().forEachLine { Log.w(TAG, "su: ${it.take(300)}") }
+        } catch (_: IOException) { // destroyed
         }
     }
 

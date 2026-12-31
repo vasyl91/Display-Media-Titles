@@ -42,8 +42,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vasyl.titles.colorpicker.ColorPicker
 import vasyl.titles.colorpicker.ColorPickerCallback
+import vasyl.titles.color.ScreenReader
 import vasyl.titles.excludeapps.ExcludeAppsDialog
 import vasyl.titles.helpers.InputFilterMinMax
+import vasyl.titles.overlay.OverlayPlacementActivity
+import vasyl.titles.overlay.OverlayStyle
 import vasyl.titles.privileged.PrivilegedGrants
 import vasyl.titles.privileged.PrivilegedHelperInfoDialog
 import vasyl.titles.privileged.PrivilegedShell
@@ -106,6 +109,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var mSetColorButton: Button
     private lateinit var mResetColorButton: Button
+    private lateinit var mMatchBackground: CheckBox
 
     private lateinit var mSetBgColorButton: Button
     private lateinit var mResetBgColorButton: Button
@@ -150,6 +154,7 @@ class MainActivity : AppCompatActivity() {
     private var uiReady = false
 
     private var screenWidth: Int = 0
+    private var placementEditorOpened = false
     private var margin: Int = 255
     private var marginString: String = "margin_portrait"
     private var availableMargin: Int = 0
@@ -320,6 +325,9 @@ class MainActivity : AppCompatActivity() {
         mSetColorButton.setBackgroundColor(parseColorOr(statusButtonColor, Color.WHITE))
         mResetColorButton = findViewById(R.id.reset_color)
 
+        mMatchBackground = findViewById(R.id.match_background_box)
+        mMatchBackground.isChecked = settings.getBoolean(OverlayStyle.PREF_MATCH_BACKGROUND, false)
+
         // Background color picker
         mSetBgColorButton = findViewById(R.id.set_bg_color)
         mSetBgColorButton.setBackgroundColor(parseColorOr(statusBgButtonColor, Color.TRANSPARENT))
@@ -424,6 +432,11 @@ class MainActivity : AppCompatActivity() {
         // Replaces the 50 ms polling loop: permissions can only change while we are in the background.
         refreshPermissionButtons()
         updatePrivilegedHelperRow() // Shizuku may have been installed or started meanwhile
+        if (placementEditorOpened) { // the margin and the width may have been changed there
+            placementEditorOpened = false
+            setMarginAndWidth()
+            setMarginAndWidthView()
+        }
         if (awaitingSettingsReturn) {
             awaitingSettingsReturn = false
             val step = flowStep
@@ -806,6 +819,21 @@ class MainActivity : AppCompatActivity() {
         previewAppearance()
     }
 
+    /**
+     * "Match the background". The standard flavor sees the screen only through Shizuku or root:
+     * without them the user is told, the setting stays as chosen and works once they are there.
+     */
+    fun setMatchBackground(v: View?) {
+        val enabled = mMatchBackground.isChecked
+        settings.edit { putBoolean(OverlayStyle.PREF_MATCH_BACKGROUND, enabled) }
+        previewAppearance()
+        if (!enabled) return
+        lifecycleScope.launch {
+            val possible = withContext(Dispatchers.IO) { ScreenReader.isAvailable(applicationContext) }
+            if (!possible) showInfoToast(getString(R.string.match_background_unavailable))
+        }
+    }
+
     fun showBgColorPicker(v: View?) {
         // The background picker used to be stored in colorPicker, so it could never be dismissed
         // and it blocked the text color picker.
@@ -906,6 +934,12 @@ class MainActivity : AppCompatActivity() {
             putInt("down", numDown)
         }
         previewAppearance()
+    }
+
+    fun placeOnScreenButton(v: View?) {
+        hideKeyboard(v)
+        placementEditorOpened = true
+        startActivity(Intent(this, OverlayPlacementActivity::class.java))
     }
 
     fun setSizeButton(v: View?) {

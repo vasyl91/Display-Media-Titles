@@ -260,6 +260,30 @@
                     android:padding="0dp"/>
             </androidx.constraintlayout.widget.ConstraintLayout>
 
+            <!-- 6a) Placement editor -->
+            <androidx.constraintlayout.widget.ConstraintLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp">
+
+                <Button
+                    android:id="@+id/place_on_screen_button"
+                    android:text="@string/place_on_screen"
+                    android:textColor="@color/black"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    app:layout_constraintWidth_percent="0.95"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintTop_toTopOf="parent"
+                    android:onClick="placeOnScreenButton"
+                    android:includeFontPadding="false"
+                    android:padding="0dp"/>
+            </androidx.constraintlayout.widget.ConstraintLayout>
+
             <!-- 7) Font size label -->
             <androidx.constraintlayout.widget.ConstraintLayout
                 android:layout_width="match_parent"
@@ -374,6 +398,58 @@
                     app:layout_constraintBottom_toBottomOf="@id/set_color"
                     app:layout_constraintEnd_toEndOf="parent"
                     android:onClick="resetColorButton"    
+                    android:includeFontPadding="false"
+                    android:padding="0dp"/>
+            </androidx.constraintlayout.widget.ConstraintLayout>
+
+            <!-- 9a) Match the background (label + checkbox + summary) -->
+            <androidx.constraintlayout.widget.ConstraintLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="20dp">
+
+                <TextView
+                    android:id="@+id/match_background_text"
+                    android:text="@string/match_background"
+                    android:textColor="@color/black"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toTopOf="parent"
+                    app:layout_constraintWidth_percent="0.45"
+                    android:includeFontPadding="false"
+                    android:padding="0dp"/>
+
+                <CheckBox
+                    android:id="@+id/match_background_box"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:layout_constraintStart_toStartOf="@id/guideline_match_background"
+                    app:layout_constraintEnd_toEndOf="@id/guideline_match_background"
+                    app:layout_constraintTop_toTopOf="@id/match_background_text"
+                    app:layout_constraintBottom_toBottomOf="@id/match_background_text"
+                    android:onClick="setMatchBackground"/>
+
+                <androidx.constraintlayout.widget.Guideline
+                    android:id="@+id/guideline_match_background"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    app:layout_constraintGuide_percent="0.5" />
+
+                <TextView
+                    android:id="@+id/match_background_summary"
+                    android:text="@string/match_background_summary"
+                    android:textColor="@color/black"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/match_background_box"
                     android:includeFontPadding="false"
                     android:padding="0dp"/>
             </androidx.constraintlayout.widget.ConstraintLayout>

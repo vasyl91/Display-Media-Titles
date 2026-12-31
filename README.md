@@ -26,7 +26,9 @@ Check this [tutorial](https://www.youtube.com/watch?v=H3tnNVyCJfk) in case you h
 
 	**Shizuku / root (optional).** Where [Shizuku](https://github.com/RikkaApps/Shizuku) (any build, e.g. Shizuku Next) is installed or the device is rooted, the settings show "Use Shizuku / root:" below "Start on boot:". It is off by default; tap its text for the full details. Turned on, the app uses Shizuku (or root) where the system variant uses its system permissions:
 	- it grants notification access (also past Android 13's "restricted setting"), the battery optimisation exemption, display over other apps, all files access (so the tags and covers of local music files can be read) and WRITE_SECURE_SETTINGS;
-	- on Android 12 and newer, while a title is on screen, it raises the global setting `maximum_obscuring_opacity_for_touch` from 0.8 to 1, so the title is fully opaque and touches on it still reach the app below. **This lowers a protection against tapjacking for every app while the title is shown.** The value goes back 3 s after the title disappears, when the option is turned off and when the app's service stops. An uninstall while it is raised leaves it at 1: turn the option off first, or restore it with `adb shell settings delete global maximum_obscuring_opacity_for_touch`.
+	- on Android 12 and newer, while a title is on screen, it raises the global setting `maximum_obscuring_opacity_for_touch` from 0.8 to 1, so the title is fully opaque. Touches on the title always reach the app below; without this option Android shows such a window at 80 % of its opacity. **This lowers a protection against tapjacking for every app while the title is shown.** The value goes back 3 s after the title disappears, when the option is turned off and when the app's service stops. An uninstall while it is raised leaves it at 1: turn the option off first, or restore it with `adb shell settings delete global maximum_obscuring_opacity_for_touch`.
+
+	- while a title is on screen and "Match the background" is on, it looks at the part of the screen under the title to choose the color of the text. The picture is not stored or sent anywhere.
 
 	Neither Shizuku nor root can put the title above the status bar: that needs a system window type, which only the system variant has.
 	
@@ -54,6 +56,14 @@ Check this [tutorial](https://www.youtube.com/watch?v=H3tnNVyCJfk) in case you h
 * Setting view parameters:
 
 	Very simple and intuitive layout allows user to set the left margin and width of the view depending on the device display width. It also provides following features: caption height, font size, color and typeface, background color, .ttf fonts. Try it with long titles for proper setting.
+
+	- Place on the screen:
+
+		By default the title lies on the status bar. "Place on the screen" opens an editor where it can be dragged to any place; dragging its left or right edge changes the width and the arrows move it by one pixel. A double tap beside it hides or shows the buttons. "Default" puts it back on the status bar. Portrait and landscape have a place of their own. The title never takes touches: they go to the app below it.
+
+	- Match the background:
+
+		The text keeps changing to a color that can be read on whatever lies under it at the moment, also when only a part of the title lies on a bright or dark area. The chosen font color is used wherever it is readable, white or black elsewhere. The app looks at that part of the screen about twice a second while the title is shown. The system variant can do this on its own, the standard variant needs "Use Shizuku / root". Apps that forbid screenshots are seen as black.
 
 	- .ttf fonts:
 	
@@ -90,7 +100,7 @@ Check this [tutorial](https://www.youtube.com/watch?v=H3tnNVyCJfk) in case you h
 	What is shown (only while it actually plays; paused or stopped means no title):
 	- music played by `com.syu.media` (local files and USB): title and artist as the player reports them, or the file name with the `File name` setting,
 	- internet radio of `com.syu.media`: the station's name,
-	- FM / AM radio: the station's RDS name, otherwise its frequency,
+	- FM / AM radio: the station's RDS name, otherwise the name `com.syu.media` keeps for it (its station logos), otherwise its frequency; the RDS text, when the station sends one, in place of the artist,
 	- Bluetooth audio from the phone: title and artist, when the phone sends them.
 
 	The widget's buttons control these sources: previous / play-pause / next for the music and internet radio players, the phone over BT and the radio (next / previous station of its list; play-pause switches the radio on and off). A tap on the widget opens the source's page in the stock media app; so does a button when the source is not running, as the app never starts one by itself. The title on the status bar only shows what plays.

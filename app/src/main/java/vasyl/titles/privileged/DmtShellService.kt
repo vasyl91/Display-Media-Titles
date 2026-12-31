@@ -6,6 +6,8 @@ import android.os.IBinder
 import android.os.Parcel
 import android.os.Process
 import android.util.Log
+import vasyl.titles.color.ScreenGrab
+import vasyl.titles.color.ScreenRegion
 import java.util.concurrent.TimeUnit
 
 /**
@@ -17,8 +19,10 @@ import java.util.concurrent.TimeUnit
  * process.
  *
  * Rules:
- * - One call, [TX_RUN]: an operation's number. The command is built here by [ShellCommands] for
- *   the app's own package and listener; no text from the caller is ever run.
+ * - [TX_RUN] takes an operation's number. The command is built here by [ShellCommands] for the
+ *   app's own package and listener; no text from the caller is ever run.
+ * - [TX_GRAB] answers with the pixels of a part of the screen, for "Match the background"
+ *   ([ScreenGrab]); nothing of it is stored.
  * - Only the app's own uid may call it.
  * - A command gets [TIMEOUT_S] seconds.
  */
@@ -26,6 +30,8 @@ class DmtShellService private constructor(private val pkg: String, private val a
 
     /** Shizuku 13+ passes the app's package Context. */
     constructor(context: Context) : this(context.packageName, context.applicationInfo?.uid ?: -1)
+
+    private val screen = ScreenGrab()
 
     init {
         attachInterface(null, DESCRIPTOR)
@@ -36,6 +42,10 @@ class DmtShellService private constructor(private val pkg: String, private val a
         if (code == TX_SHIZUKU_DESTROY) {
             Log.i(TAG, "privileged shell destroyed")
             System.exit(0)
+            return true
+        }
+        if (code == TX_GRAB) {
+            grab(data, reply)
             return true
         }
         if (code != TX_RUN) return super.onTransact(code, data, reply, flags)
@@ -54,6 +64,30 @@ class DmtShellService private constructor(private val pkg: String, private val a
         reply?.writeNoException()
         reply?.writeInt(if (ok) 1 else 0)
         return true
+    }
+
+    private fun grab(data: Parcel, reply: Parcel?) {
+        data.enforceInterface(DESCRIPTOR)
+        val region = ScreenRegion.ofInts(data.createIntArray())
+        val caller = Binder.getCallingUid()
+        val pixels = when {
+            caller != appUid -> null.also { Log.w(TAG, "refused a screen read from uid $caller") }
+            region == null -> null
+            else -> {
+                // The window manager and SurfaceFlinger are to see this process, not the caller.
+                val identity = Binder.clearCallingIdentity()
+                try {
+                    synchronized(screen) { screen.grab(region) }
+                } finally {
+                    Binder.restoreCallingIdentity(identity)
+                }
+            }
+        }
+        reply?.writeNoException()
+        reply?.writeInt(if (screen.slow) 1 else 0)
+        reply?.writeInt(pixels?.width ?: 0)
+        reply?.writeInt(pixels?.height ?: 0)
+        reply?.writeIntArray(pixels?.argb)
     }
 
     private fun run(argv: List<String>): Boolean = try {
@@ -78,6 +112,7 @@ class DmtShellService private constructor(private val pkg: String, private val a
         private const val TAG = "PrivilegedShell"
         const val DESCRIPTOR = "vasyl.titles.privileged.IDmtShell"
         const val TX_RUN = IBinder.FIRST_CALL_TRANSACTION
+        const val TX_GRAB = IBinder.FIRST_CALL_TRANSACTION + 1
 
         /** IUserService.destroy(): Shizuku sends it when the service is unbound with remove = true. */
         private const val TX_SHIZUKU_DESTROY = 16777115

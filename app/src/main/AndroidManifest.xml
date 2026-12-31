@@ -92,6 +92,14 @@
             android:screenOrientation="fullSensor"
             android:windowSoftInputMode="stateHidden" />
 
+        <!-- "Place on the screen": the editor of the caption's place, opened by MainActivity. -->
+        <activity
+            android:name="vasyl.titles.overlay.OverlayPlacementActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:screenOrientation="fullSensor" />
+
         <service
             android:name="vasyl.titles.NotificationListener"
             android:exported="true"
