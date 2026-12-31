@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.os.StrictMode
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,6 +38,9 @@ class DisplayMediaTitles : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        if (BuildConfig.DEBUG) reportBlockingWork()
+        // Read now and on a worker, so that nobody waits for the disk on the main thread later.
+        AppPrefs.preload(this)
         // The launcher apps (labels and icons) are only needed by the exclude dialog, which loads
         // them when it opens; loading them at every process start cost time and memory at boot.
         // Whatever started the process (boot, widget, FYT player, launcher): if the notification
@@ -44,6 +48,12 @@ class DisplayMediaTitles : Application() {
         ListenerGuard.check(this, LISTENER_CHECK_DELAY_MS)
         // Shizuku's listeners (standard flavor); nothing is asked for or bound here.
         PrivilegedShell.init(this)
+    }
+
+    /** Debug builds write to the log what would block the main thread, and what is not closed. */
+    private fun reportBlockingWork() {
+        StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build())
+        StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectAll().penaltyLog().build())
     }
 
     /** Running app list load; main thread only. */

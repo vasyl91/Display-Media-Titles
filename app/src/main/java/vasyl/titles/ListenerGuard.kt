@@ -6,6 +6,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import vasyl.titles.excludeapps.AppScope
 
 /**
  * Makes sure the notification listener is really connected, and repairs the binding if it is not.
@@ -58,6 +61,22 @@ object ListenerGuard {
         lastRepairAt = now
 
         Log.w(TAG, "Notification listener is not connected - asking the system to bind it again")
+        // Off the main thread: the system writes its package settings meanwhile.
+        AppScope.launch(Dispatchers.IO) { toggleListener(context) }
+        handler.postDelayed({
+            if (NotificationListener.isConnected) {
+                Log.i(TAG, "Notification listener is connected again")
+            } else {
+                Log.w(
+                    TAG,
+                    "Notification listener is still not connected - the device may block starting " +
+                        "the app in the background (autostart / background restrictions)"
+                )
+            }
+        }, VERIFY_DELAY_MS)
+    }
+
+    private fun toggleListener(context: Context) {
         val component = Privileges.notificationListenerComponent(context)
         try {
             val pm = context.packageManager
@@ -70,18 +89,6 @@ object ListenerGuard {
             )
         } catch (e: RuntimeException) {
             Log.w(TAG, "Cannot toggle the listener component", e)
-            return
         }
-        handler.postDelayed({
-            if (NotificationListener.isConnected) {
-                Log.i(TAG, "Notification listener is connected again")
-            } else {
-                Log.w(
-                    TAG,
-                    "Notification listener is still not connected - the device may block starting " +
-                        "the app in the background (autostart / background restrictions)"
-                )
-            }
-        }, VERIFY_DELAY_MS)
     }
 }

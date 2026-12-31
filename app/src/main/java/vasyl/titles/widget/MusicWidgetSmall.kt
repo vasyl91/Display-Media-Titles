@@ -1,10 +1,10 @@
 package vasyl.titles.widget
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,6 +37,7 @@ import androidx.glance.state.GlanceStateDefinition
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import kotlinx.coroutines.flow.first
 import vasyl.titles.R
 
 private const val SMALL_COVER_DP = 56
@@ -46,14 +47,15 @@ class MusicWidgetSmall : GlanceAppWidget() {
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val initial = readWidgetPreferences(context)
+        val contents = WidgetContents(context, SMALL_COVER_DP).flow
+        val initial = contents.first()
         provideContent {
-            val prefs = context.widgetDataStore.data.collectAsState(initial = initial)
-            val state = prefs.value.toWidgetState()
+            val content = contents.collectAsState(initial = initial).value
+            val state = content.state
             CompactWidgetContent(
                 song = state.song,
                 artist = state.artist,
-                albumCoverPath = state.albumCoverPath,
+                cover = content.cover,
                 isPlaying = state.isPlaying,
                 bgColor = state.bgColor,
                 textColor = state.textColor
@@ -66,7 +68,7 @@ class MusicWidgetSmall : GlanceAppWidget() {
 fun CompactWidgetContent(
     song: String,
     artist: String,
-    albumCoverPath: String?,
+    cover: Bitmap?,
     isPlaying: Boolean,
     bgColor: Color,
     textColor: Color
@@ -111,7 +113,7 @@ fun CompactWidgetContent(
                     .clickable(actionRunCallback<SmallWidgetAlbumCoverTouchAction>()),
                 contentAlignment = Alignment.Center
             ) {
-                AlbumCoverImageSmall(albumCoverPath)
+                AlbumCoverImageSmall(cover)
 
                 Image(
                     provider = ImageProvider(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
@@ -170,15 +172,10 @@ fun CompactWidgetContent(
 }
 
 @Composable
-fun AlbumCoverImageSmall(albumCoverPath: String?) {
-    val sizePx = rememberPx(SMALL_COVER_DP)
-    // Decoded once per path instead of on every recomposition.
-    val bitmap = remember(albumCoverPath, sizePx) {
-        albumCoverPath?.takeIf { it.isNotEmpty() }?.let { loadAlbumCoverOptimized(it, sizePx) }
-    }
-    if (bitmap != null) {
+fun AlbumCoverImageSmall(cover: Bitmap?) {
+    if (cover != null) {
         Image(
-            provider = ImageProvider(bitmap),
+            provider = ImageProvider(cover),
             contentDescription = "Album Cover",
             modifier = GlanceModifier.fillMaxSize(),
             contentScale = ContentScale.Crop

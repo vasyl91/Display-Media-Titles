@@ -22,7 +22,11 @@ import java.io.IOException
  */
 internal interface ScreenReader {
 
-    class Result(val pixels: ScreenPixels?, val slow: Boolean)
+    /**
+     * @param takenBy when the screenshot was there (uptime), 0 where only the end of [read] is
+     *   known: a scrolling text moves on while its pixels are copied
+     */
+    class Result(val pixels: ScreenPixels?, val slow: Boolean, val takenBy: Long = 0L)
 
     /** Blocking. Null when this reader does not work (any more). */
     fun read(region: ScreenRegion): Result?
@@ -53,7 +57,10 @@ internal interface ScreenReader {
 private class OwnScreenReader : ScreenReader {
     private val grab = ScreenGrab()
 
-    override fun read(region: ScreenRegion) = ScreenReader.Result(grab.grab(region), grab.slow)
+    override fun read(region: ScreenRegion): ScreenReader.Result {
+        val pixels = grab.grab(region)
+        return ScreenReader.Result(pixels, grab.slow, grab.takenBy)
+    }
 }
 
 private class ShizukuScreenReader : ScreenReader {

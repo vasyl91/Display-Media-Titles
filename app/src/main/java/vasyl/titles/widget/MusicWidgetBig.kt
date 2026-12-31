@@ -1,20 +1,18 @@
 package vasyl.titles.widget
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
-import androidx.glance.LocalContext
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -41,10 +39,8 @@ import androidx.glance.state.GlanceStateDefinition
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import vasyl.titles.R
-import kotlin.math.roundToInt
 
 private const val BIG_COVER_DP = 80
 
@@ -54,25 +50,17 @@ class MusicWidgetBig : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         // Start with the stored values instead of "..." until the flow emits.
-        val initial = readWidgetPreferences(context)
+        val contents = WidgetContents(context, BIG_COVER_DP).flow
+        val initial = contents.first()
         provideContent {
-            val prefs = context.widgetDataStore.data.collectAsState(initial = initial)
-            BigWidgetContent(prefs.value.toWidgetState())
+            BigWidgetContent(contents.collectAsState(initial = initial).value)
         }
     }
 }
 
-internal suspend fun readWidgetPreferences(context: Context) = try {
-    context.widgetDataStore.data.first()
-} catch (e: CancellationException) {
-    throw e
-} catch (e: Exception) {
-    Log.w("MusicWidget", "Cannot read widget data", e)
-    emptyPreferences()
-}
-
 @Composable
-private fun BigWidgetContent(state: WidgetState) {
+private fun BigWidgetContent(content: WidgetContent) {
+    val state = content.state
     val textColor = state.textColor
     Box(
         modifier = GlanceModifier
@@ -99,7 +87,7 @@ private fun BigWidgetContent(state: WidgetState) {
                     .size(BIG_COVER_DP.dp)
                     .clickable(actionRunCallback<AlbumCoverTouchCallback>())
             ) {
-                AlbumCoverImage(state.albumCoverPath)
+                AlbumCoverImage(content.cover)
             }
 
             Spacer(modifier = GlanceModifier.width(12.dp))
@@ -175,23 +163,11 @@ private fun BigWidgetContent(state: WidgetState) {
     }
 }
 
-/** Converts a widget size in dp to pixels for bitmap decoding (the dp value was used as px). */
 @Composable
-internal fun rememberPx(dp: Int): Int {
-    val density = LocalContext.current.resources.displayMetrics.density
-    return remember(dp, density) { (dp * density).roundToInt().coerceAtLeast(1) }
-}
-
-@Composable
-fun AlbumCoverImage(albumCoverPath: String?) {
-    val sizePx = rememberPx(BIG_COVER_DP)
-    // Decoded once per path instead of on every recomposition.
-    val bitmap = remember(albumCoverPath, sizePx) {
-        albumCoverPath?.takeIf { it.isNotEmpty() }?.let { loadAlbumCoverOptimized(it, sizePx) }
-    }
-    if (bitmap != null) {
+fun AlbumCoverImage(cover: Bitmap?) {
+    if (cover != null) {
         Image(
-            provider = ImageProvider(bitmap),
+            provider = ImageProvider(cover),
             contentDescription = "Album Cover",
             modifier = GlanceModifier.size(BIG_COVER_DP.dp),
             contentScale = ContentScale.Crop

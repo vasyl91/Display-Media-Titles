@@ -23,8 +23,15 @@ class WakeActivity : Activity() {
         super.onCreate(savedInstanceState)
         Log.d(TAG, "Woken by ${referrer?.host ?: "unknown"}")
 
-        AppWaker.wake(this)
-        if (AppWaker.shouldShowSettings(this)) AppWaker.openSettings(this)
+        // Asked first, as it needs no setting: the settings screen opens from this activity, while
+        // it may. Without the permissions a start from the background would be refused.
+        val permissionMissing = AppWaker.isPermissionMissing(this)
+        if (permissionMissing) AppWaker.openSettings(this)
+        // At once, unless this very start began the process and the settings are still being read.
+        AppPrefs.whenLoaded {
+            AppWaker.wake(this)
+            if (!permissionMissing && AppWaker.isDisplayUiEnabled(this)) AppWaker.openSettings(this)
+        }
 
         // Theme.NoDisplay requires finish() before the activity would be resumed.
         finish()

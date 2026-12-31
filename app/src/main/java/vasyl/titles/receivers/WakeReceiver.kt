@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import vasyl.titles.AppPrefs
 import vasyl.titles.AppWaker
 
 /**
@@ -30,6 +31,14 @@ class WakeReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_WAKE) return
+        val pending = goAsync()
+        AppPrefs.whenLoaded {
+            wake(context)
+            pending.finish()
+        }
+    }
+
+    private fun wake(context: Context) {
         AppWaker.wake(context)
         if (AppWaker.isDisplayUiEnabled(context)) {
             Log.d(TAG, "Woken by broadcast, opening the settings screen")

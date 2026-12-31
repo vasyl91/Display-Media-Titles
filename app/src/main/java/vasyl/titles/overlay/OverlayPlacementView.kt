@@ -9,6 +9,7 @@ import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.widget.FrameLayout
+import vasyl.titles.AppPrefs
 import vasyl.titles.R
 import vasyl.titles.color.TextContrast
 import vasyl.titles.helpers.MarqueeDrawView
@@ -32,7 +33,7 @@ class OverlayPlacementView @JvmOverloads constructor(
     /** A double tap beside the caption: the buttons are shown or hidden. */
     var onDoubleTapBeside: (() -> Unit)? = null
 
-    private val prefs = context.getSharedPreferences(OverlayStyle.PREFS, Context.MODE_PRIVATE)
+    private val prefs = AppPrefs.main(context)
     private val density = resources.displayMetrics.density
     private val scaledDensity = resources.displayMetrics.scaledDensity
     private val caption = MarqueeDrawView(context)

@@ -3,6 +3,9 @@ package vasyl.titles
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import vasyl.titles.excludeapps.AppScope
 import vasyl.titles.privileged.PrivilegedGrants
 import vasyl.titles.receivers.PhoneListener
 
@@ -13,19 +16,19 @@ import vasyl.titles.receivers.PhoneListener
 object AppWaker {
 
     private const val TAG = "AppWaker"
-    private const val PREFS = "savedPrefs"
     private const val KEY_DISPLAY_UI = "UI"
     private const val LISTENER_CHECK_DELAY_MS = 3_000L
 
     /**
      * Makes sure the notification listener is enabled and connected and the call state is tracked.
-     * Idempotent; call it on the main thread. [onDone] runs after the listener check (a few
-     * seconds later), e.g. to finish a BroadcastReceiver's goAsync().
+     * Idempotent; call it on the main thread, with the settings loaded ([AppPrefs]). [onDone] runs
+     * after the listener check (a few seconds later), e.g. to finish a BroadcastReceiver's goAsync().
      */
     fun wake(context: Context, onDone: (() -> Unit)? = null) {
         val app = context.applicationContext
         // With the system UID this grants notification access if it is missing (no-op otherwise).
-        Privileges.tryGrantNotificationListenerAccess(app)
+        // Off the main thread: the system writes its settings meanwhile.
+        AppScope.launch(Dispatchers.IO) { Privileges.tryGrantNotificationListenerAccess(app) }
         // The standard flavor with "Use Shizuku / root" on: the same through Shizuku or root.
         PrivilegedGrants.grantMissing(app)
         PhoneListener.register(app)
@@ -36,14 +39,17 @@ object AppWaker {
 
     /** The "Display UI" setting: whether starting the app shows the settings screen. */
     fun isDisplayUiEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_DISPLAY_UI, true)
+        AppPrefs.main(context).getBoolean(KEY_DISPLAY_UI, true)
 
     /**
      * For the launcher icon and boot: the settings screen is shown when "Display UI" is checked or
      * a required permission is missing (so that it can be granted).
      */
-    fun shouldShowSettings(context: Context): Boolean =
-        isDisplayUiEnabled(context) || !Privileges.allRequiredPermissionsGranted(context, BuildConfig.SYSTEM_BUILD)
+    fun shouldShowSettings(context: Context): Boolean = isDisplayUiEnabled(context) || isPermissionMissing(context)
+
+    /** A required permission is missing. Needs no setting. */
+    fun isPermissionMissing(context: Context): Boolean =
+        !Privileges.allRequiredPermissionsGranted(context, BuildConfig.SYSTEM_BUILD)
 
     /** Opens the settings screen; an open one is brought to the front instead of being stacked. */
     fun openSettings(context: Context) {

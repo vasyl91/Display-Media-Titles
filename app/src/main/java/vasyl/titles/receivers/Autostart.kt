@@ -3,6 +3,7 @@ package vasyl.titles.receivers
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import vasyl.titles.AppPrefs
 import vasyl.titles.AppWaker
 
 /**
@@ -20,12 +21,13 @@ class Autostart : BroadcastReceiver() {
 
         // Keeps the process alive until the listener check is done (a few seconds).
         val pending = goAsync()
-        AppWaker.wake(context) { pending.finish() }
+        AppPrefs.whenLoaded {
+            AppWaker.wake(context) { pending.finish() }
 
-        val autostart = context.getSharedPreferences("savedPrefs", Context.MODE_PRIVATE)
-            .getBoolean("autostart", false)
-        // Allowed for the system UID and for apps holding "display over other apps"; otherwise
-        // Android 10+ blocks activity starts from the background (caught in openSettings()).
-        if (autostart && AppWaker.shouldShowSettings(context)) AppWaker.openSettings(context)
+            val autostart = AppPrefs.main(context).getBoolean("autostart", false)
+            // Allowed for the system UID and for apps holding "display over other apps"; otherwise
+            // Android 10+ blocks activity starts from the background (caught in openSettings()).
+            if (autostart && AppWaker.shouldShowSettings(context)) AppWaker.openSettings(context)
+        }
     }
 }

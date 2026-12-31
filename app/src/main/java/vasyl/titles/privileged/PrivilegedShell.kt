@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import vasyl.titles.AppPrefs
 import vasyl.titles.Privileges
 import java.util.concurrent.Executors
 
@@ -23,7 +24,6 @@ object PrivilegedShell {
     enum class Result { OK, FAILED, UNAVAILABLE }
 
     private const val TAG = "PrivilegedShell"
-    private const val PREFS = "savedPrefs"
     const val PREF_ENABLED = "privileged_helper"
 
     private val executor = Executors.newSingleThreadExecutor { r ->
@@ -33,8 +33,7 @@ object PrivilegedShell {
 
     /** The user turned "Use Shizuku / root" on. Not for the system UID, which needs neither. */
     fun isEnabled(context: Context): Boolean =
-        !Privileges.isSystemUid &&
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ENABLED, false)
+        !Privileges.isSystemUid && AppPrefs.main(context).getBoolean(PREF_ENABLED, false)
 
     /** Prepares Shizuku's listeners. Main thread. */
     fun init(context: Context) {

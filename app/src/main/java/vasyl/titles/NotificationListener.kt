@@ -1,6 +1,5 @@
 package vasyl.titles
 
-import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -96,15 +95,14 @@ import kotlin.math.roundToInt
  * Threading: everything that touches state or windows runs on the main thread. File access, bitmap
  * decoding and scaling run on [Dispatchers.IO] inside [scope], which only lives between
  * [onListenerConnected] and [onListenerDisconnected]; nothing can fire after a disconnect anymore.
+ * The settings are read once they are in memory ([AppPrefs]): the work of a connection starts then
+ * ([onReady]).
  */
 class NotificationListener : NotificationListenerService() {
 
     companion object {
         /** Outlined used to be a typeface of its own (value 4); it is now a separate option. */
         private const val TAG = "NotificationListener"
-        private const val PREFS = "savedPrefs"
-        private const val EXCLUDE_PREFS = "ExcludeAppsPrefs"
-        private const val EXCLUDE_KEY = "exclude_apps"
 
         /** Values accepted by [setStatus]. */
         const val MEDIA_SOURCE_ANY = 0
@@ -164,7 +162,7 @@ class NotificationListener : NotificationListenerService() {
         /** True while the system has the listener connected (checked by [ListenerGuard]). */
         @JvmStatic
         val isConnected: Boolean
-            get() = instanceRef?.get()?.connected == true
+            get() = instanceRef?.get()?.bound == true
 
         /** Re-evaluates the current player and shows it again. Safe to call from any thread. */
         @JvmStatic
@@ -230,11 +228,14 @@ class NotificationListener : NotificationListenerService() {
     // ---------------------------------------------------------------------------------------------
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val prefs: SharedPreferences by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
+    private val prefs: SharedPreferences by lazy { AppPrefs.main(this) }
     private val windowManager: WindowManager by lazy { getSystemService(WindowManager::class.java) }
     private val defaultCover: Bitmap by lazy { createDefaultCover() }
 
     private var scope: CoroutineScope? = null
+    /** The system has the listener connected. */
+    @Volatile private var bound = false
+    /** [bound], and the settings are loaded: the listener works. */
     private var connected = false
     private var destroyed = false
 
@@ -328,8 +329,17 @@ class NotificationListener : NotificationListenerService() {
                 CoroutineExceptionHandler { _, t -> Log.e(TAG, "Listener coroutine failed", t) }
         )
         scope = newScope
-        connected = true
+        bound = true
+        // At once when the settings are in memory, which they are except right after the start.
+        newScope.launch {
+            AppPrefs.await()
+            onReady(newScope)
+        }
+    }
 
+    /** The listener is connected and the settings are loaded. */
+    private fun onReady(newScope: CoroutineScope) {
+        connected = true
         listenerComponent = ComponentName(this, NotificationListener::class.java)
         privileged = Privileges.canUseSystemOverlay(this)
         overlayType = Privileges.overlayWindowType(this)
@@ -395,6 +405,7 @@ class NotificationListener : NotificationListenerService() {
     }
 
     private fun disconnectInternal() {
+        bound = false
         connected = false
         scope?.cancel()
         scope = null
@@ -1147,7 +1158,7 @@ class NotificationListener : NotificationListenerService() {
     /** Sample text repeated until it is at least [PREVIEW_MIN_WIDTH_FACTOR] x the caption width. */
     private fun previewText(style: OverlayStyle): String {
         val unit = getString(R.string.overlay_preview_text) + PREVIEW_SEPARATOR
-        val unitWidth = MarqueeDrawView.measureText(this, unit, style.size.toFloat(), style.typeface, style.ttfFile)
+        val unitWidth = MarqueeDrawView.measureText(this, unit, style.size.toFloat(), style.typeface, style.font?.typeface)
         val repeats = if (unitWidth > 0f) ceil(style.box.width * PREVIEW_MIN_WIDTH_FACTOR / unitWidth).toInt() else 1
         return unit.repeat(repeats.coerceIn(1, 50)).removeSuffix(PREVIEW_SEPARATOR)
     }
@@ -1175,7 +1186,7 @@ class NotificationListener : NotificationListenerService() {
 
         val spec = OverlaySpec(
             text, box, style.isFree, overlayType, style.textColor, style.bgColor, style.matchBackground,
-            style.size, style.typeface, style.outlined, style.ttfFile?.path, style.ttfOffset, params.alpha
+            style.size, style.typeface, style.outlined, style.font?.path, style.ttfOffset, params.alpha
         )
         val shown = overlayView
         val shownSpec = overlaySpec
@@ -1461,10 +1472,7 @@ class NotificationListener : NotificationListenerService() {
         null
     }
 
-    private fun isExcludedPackage(packageName: String): Boolean =
-        getSharedPreferences(EXCLUDE_PREFS, MODE_PRIVATE)
-            .getStringSet(EXCLUDE_KEY, emptySet())
-            ?.contains(packageName) == true
+    private fun isExcludedPackage(packageName: String): Boolean = packageName in AppPrefs.excludedPackages(this)
 
     private fun rememberLastController(packageName: String) {
         if (packageName.isBlank() || packageName == lastSavedController) return
@@ -1472,13 +1480,14 @@ class NotificationListener : NotificationListenerService() {
         prefs.edit { putString("lastMediaController", packageName) }
     }
 
-    @SuppressLint("DiscouragedApi", "InternalInsetResource")
     private fun trimCacheOnce() {
         if (cacheTrimmed) return
         cacheTrimmed = true
         // Previously the whole cache was deleted on every status change (on the main thread).
-        val dirs = listOfNotNull(cacheDir, externalCacheDir)
+        val app = applicationContext
         AppScope.launch(Dispatchers.IO) {
+            // Asking for the folders already looks at the disk.
+            val dirs = listOfNotNull(app.cacheDir, app.externalCacheDir)
             dirs.forEach { dir -> dir.listFiles()?.forEach { it.deleteRecursively() } }
         }
     }

@@ -3,6 +3,7 @@ package vasyl.titles
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
@@ -44,6 +45,7 @@ import vasyl.titles.colorpicker.ColorPicker
 import vasyl.titles.colorpicker.ColorPickerCallback
 import vasyl.titles.color.ScreenReader
 import vasyl.titles.excludeapps.ExcludeAppsDialog
+import vasyl.titles.helpers.CustomFont
 import vasyl.titles.helpers.InputFilterMinMax
 import vasyl.titles.overlay.OverlayPlacementActivity
 import vasyl.titles.overlay.OverlayStyle
@@ -61,7 +63,6 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val TAG = "MainActivity"
-        const val PREFS = "savedPrefs"
         const val STATE_FLOW_STEP = "permission_flow_step"
         const val STATE_AWAITING_SETTINGS = "awaiting_settings_return"
         const val DIALOG_REOPEN_DELAY_MS = 300L
@@ -72,7 +73,7 @@ class MainActivity : AppCompatActivity() {
         const val TYPEFACE_NORMAL = 0
         const val TYPEFACE_BOLD = 1
         const val TYPEFACE_ITALIC = 2
-        const val TYPEFACE_TTF = 3
+        const val TYPEFACE_TTF = CustomFont.TYPEFACE_TTF
         /** Outlined used to be a typeface of its own; it is now a separate option. */
         const val LEGACY_TYPEFACE_OUTLINED = 4
 
@@ -190,6 +191,8 @@ class MainActivity : AppCompatActivity() {
     /** Storage access is only needed for the FYT integration, i.e. not by the "standard" flavor. */
     private val storageRequired = BuildConfig.SYSTEM_BUILD
 
+    /** The permission flow starts when the screen is there for the first time. */
+    private var flowPending = false
     private var flowStep: Step? = null
     private var awaitingSettingsReturn = false
     private var pendingSinglePermission: String? = null
@@ -230,7 +233,12 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        settings = getSharedPreferences(PREFS, MODE_PRIVATE)
+        // At once, unless this start began the process and the settings are still being read.
+        AppPrefs.whenLoaded { if (!isDestroyed && !isFinishing) createScreen(savedInstanceState) }
+    }
+
+    private fun createScreen(savedInstanceState: Bundle?) {
+        settings = AppPrefs.main(this)
         displayUi = settings.getBoolean("UI", true)
         if (!displayUi && checkAllPermissions()) {
             // Started directly (e.g. by a shortcut that still points here) with the UI hidden: only
@@ -269,7 +277,7 @@ class MainActivity : AppCompatActivity() {
         displayArtist = settings.getBoolean("artist_box", true)
         displayTitles = settings.getBoolean("titles_box", true)
         excludeForWidget = settings.getBoolean("exclude_box", true)
-        val ttfFile = settings.getString("typeface_ttf", null)?.let(::File)
+        val font = CustomFont.of(settings.getString(CustomFont.PREF_PATH, null))
 
         setContentView(R.layout.activity_main)
 
@@ -289,7 +297,7 @@ class MainActivity : AppCompatActivity() {
         typefaceTextView = findViewById(R.id.ttf_position)
         typefaceLinearLayout = findViewById(R.id.ttf_buttons)
         if (typeface == TYPEFACE_TTF) {
-            if (ttfFile == null || !ttfFile.isFile) {
+            if (font?.typeface == null) {
                 setTtfControlsVisible(false)
                 typeface = TYPEFACE_NORMAL
                 saveInt("typeface", TYPEFACE_NORMAL)
@@ -418,17 +426,22 @@ class MainActivity : AppCompatActivity() {
         refreshPermissionButtons()
 
         if (savedInstanceState == null) {
-            startPermissionFlow()
+            flowPending = true
         } else {
             flowStep = savedInstanceState.getString(STATE_FLOW_STEP)
                 ?.let { name -> Step.entries.firstOrNull { it.name == name } }
             awaitingSettingsReturn = savedInstanceState.getBoolean(STATE_AWAITING_SETTINGS, false)
         }
+        // The settings came late: the screen was shown meanwhile, with nothing on it.
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) onScreenShown()
     }
 
     override fun onResume() {
         super.onResume()
-        if (!uiReady) return
+        if (uiReady) onScreenShown()
+    }
+
+    private fun onScreenShown() {
         // Replaces the 50 ms polling loop: permissions can only change while we are in the background.
         refreshPermissionButtons()
         updatePrivilegedHelperRow() // Shizuku may have been installed or started meanwhile
@@ -436,6 +449,13 @@ class MainActivity : AppCompatActivity() {
             placementEditorOpened = false
             setMarginAndWidth()
             setMarginAndWidthView()
+        }
+        if (flowPending) {
+            // Not in onCreate: this method, which follows it at once, took the settings screen just
+            // opened for one the user had come back from, and opened the next one over it.
+            flowPending = false
+            startPermissionFlow()
+            return
         }
         if (awaitingSettingsReturn) {
             awaitingSettingsReturn = false
@@ -525,12 +545,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            Step.NOTIFICATION_LISTENER ->
-                if (Privileges.tryGrantNotificationListenerAccess(this) ||
-                    !openSettingsScreen(notificationListenerIntents())
-                ) {
-                    advance(step)
-                }
+            Step.NOTIFICATION_LISTENER -> lifecycleScope.launch {
+                val granted = tryGrant(Privileges::tryGrantNotificationListenerAccess)
+                if (flowStep == step && (granted || !openSettingsScreen(notificationListenerIntents()))) advance(step)
+            }
 
             Step.OVERLAY ->
                 if (Privileges.canDrawOverlays(this) || !openSettingsScreen(overlayIntents())) advance(step)
@@ -542,12 +560,10 @@ class MainActivity : AppCompatActivity() {
                     advance(step)
                 }
 
-            Step.BATTERY ->
-                if (Privileges.tryWhitelistFromBatteryOptimizations(this) ||
-                    !openSettingsScreen(batteryOptimizationIntents())
-                ) {
-                    advance(step)
-                }
+            Step.BATTERY -> lifecycleScope.launch {
+                val granted = tryGrant(Privileges::tryWhitelistFromBatteryOptimizations)
+                if (flowStep == step && (granted || !openSettingsScreen(batteryOptimizationIntents()))) advance(step)
+            }
 
             Step.DONE -> {
                 flowStep = null
@@ -556,6 +572,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
+    /** Off the main thread: the system writes its settings while it grants. */
+    private suspend fun tryGrant(grant: (Context) -> Boolean): Boolean =
+        withContext(Dispatchers.IO) { grant(applicationContext) }
 
     private fun requiredRuntimePermissions(): List<String> = buildList {
         add(Manifest.permission.READ_PHONE_STATE)
@@ -664,10 +684,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun notificationButton(v: View?) {
-        if (Privileges.tryGrantNotificationListenerAccess(this)) {
-            refreshPermissionButtons()
-        } else {
-            openSettingsScreen(notificationListenerIntents())
+        lifecycleScope.launch {
+            if (tryGrant(Privileges::tryGrantNotificationListenerAccess)) {
+                refreshPermissionButtons()
+            } else {
+                openSettingsScreen(notificationListenerIntents())
+            }
         }
     }
 
@@ -687,10 +709,12 @@ class MainActivity : AppCompatActivity() {
 
     /** Do not optimize battery permission. */
     fun checkBatteryPermission() {
-        if (Privileges.tryWhitelistFromBatteryOptimizations(this)) {
-            refreshPermissionButtons()
-        } else {
-            openSettingsScreen(batteryOptimizationIntents())
+        lifecycleScope.launch {
+            if (tryGrant(Privileges::tryWhitelistFromBatteryOptimizations)) {
+                refreshPermissionButtons()
+            } else {
+                openSettingsScreen(batteryOptimizationIntents())
+            }
         }
     }
 
@@ -998,6 +1022,7 @@ class MainActivity : AppCompatActivity() {
             // deleted file and the overlay fell back to the default typeface.
             val file = withContext(NonCancellable + Dispatchers.IO) {
                 copyFontToPrivateStorage(uri)?.also { font ->
+                    CustomFont.load(font.absolutePath) // before anything asks for it
                     settings.edit(commit = true) {
                         putInt("typeface", TYPEFACE_TTF)
                         putString("typeface_ttf", font.absolutePath)

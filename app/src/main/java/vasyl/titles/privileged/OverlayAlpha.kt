@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import vasyl.titles.AppPrefs
 import vasyl.titles.Privileges
 import vasyl.titles.privileged.ObscuringLimitPolicy.LimitAction
 import vasyl.titles.privileged.ObscuringLimitPolicy.Route
@@ -33,7 +34,6 @@ import vasyl.titles.privileged.ObscuringLimitPolicy.Route
 object OverlayAlpha {
 
     private const val TAG = "OverlayAlpha"
-    private const val PREFS = "savedPrefs"
     private const val KEY_RAISED = "obscuring_raised"
     private const val KEY_ORIGINAL = "obscuring_original"
     private const val CHECK_INTERVAL_MS = 60_000L
@@ -140,7 +140,7 @@ object OverlayAlpha {
         val context = app ?: return
         try {
             val wantShown = shown && PrivilegedShell.isEnabled(context)
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val prefs = AppPrefs.main(context)
             val raised = prefs.getBoolean(KEY_RAISED, false)
             val current = Settings.Global.getString(context.contentResolver, ShellCommands.OBSCURING_LIMIT_KEY)
             val action = ObscuringLimitPolicy.limitAction(wantShown, raised, current)

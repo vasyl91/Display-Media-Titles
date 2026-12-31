@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import java.io.DataInputStream
@@ -43,12 +44,17 @@ class ScreenGrab {
     private var frameworkWorked = false
     private var frameworkGivenUp = false
 
+    /** When the last screenshot was there (uptime), 0 where that is not known. */
+    var takenBy = 0L
+        private set
+
     /** The screenshots come from the slower "screencap". */
     val slow: Boolean
         get() = frameworkGivenUp
 
     /** The pixels of [region], null when they cannot be read (now). */
     fun grab(region: ScreenRegion): ScreenPixels? {
+        takenBy = 0L
         if (!region.isValid) return null
         if (!frameworkGivenUp) {
             fromFramework(region)?.let {
@@ -77,6 +83,7 @@ class ScreenGrab {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> captureDisplay(width, height)
                 else -> screenshot(width, height, region.rotation)
             } ?: return null
+            takenBy = SystemClock.uptimeMillis()
             pixelsOf(bitmap, region, divisor)
         } catch (e: ReflectiveOperationException) {
             failed(e.cause ?: e)

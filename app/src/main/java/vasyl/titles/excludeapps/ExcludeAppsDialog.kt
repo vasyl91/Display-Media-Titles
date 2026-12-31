@@ -2,8 +2,6 @@ package vasyl.titles.excludeapps
 
 import android.annotation.SuppressLint
 import android.app.Dialog
-import android.content.Context
-import android.content.SharedPreferences
 import android.graphics.Color
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -15,10 +13,10 @@ import android.widget.BaseAdapter
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.TextView
-import androidx.core.content.edit
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import vasyl.titles.AppPrefs
 import vasyl.titles.DisplayMediaTitles
 import vasyl.titles.NotificationListener
 import vasyl.titles.R
@@ -26,9 +24,6 @@ import vasyl.titles.R
 class ExcludeAppsDialog : DialogFragment(), AdapterView.OnItemClickListener {
 
     private companion object {
-        const val PREFS = "ExcludeAppsPrefs"
-        const val KEY_EXCLUDED = "exclude_apps"
-
         /** #FC6B03 at alpha 90 (previously a ColorDrawable whose alpha was changed afterwards). */
         val SELECTED_COLOR = Color.argb(90, 0xFC, 0x6B, 0x03)
     }
@@ -39,7 +34,6 @@ class ExcludeAppsDialog : DialogFragment(), AdapterView.OnItemClickListener {
     private var mGridView: GridView? = null
     private var mItemClickDataListener: ItemClickDataListener? = null
     private val apps: MutableSet<String> = HashSet()
-    private var statsPrefs: SharedPreferences? = null
 
     interface ItemClickDataListener {
         fun onClickData(appInfo: AppInfo)
@@ -61,11 +55,9 @@ class ExcludeAppsDialog : DialogFragment(), AdapterView.OnItemClickListener {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        val prefs = requireContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        statsPrefs = prefs
         // Copy: the set returned by SharedPreferences must never be modified.
         apps.clear()
-        prefs.getStringSet(KEY_EXCLUDED, null)?.let { apps.addAll(it) }
+        apps.addAll(AppPrefs.excludedPackages(requireContext()))
 
         val view = inflater.inflate(R.layout.dialog_applist, container, false)
         currentAppIcon = view.findViewById(R.id.current_app_icon)
@@ -121,8 +113,7 @@ class ExcludeAppsDialog : DialogFragment(), AdapterView.OnItemClickListener {
         if (packageName.isEmpty()) return
         if (!apps.add(packageName)) apps.remove(packageName)
 
-        // One write with a new set instance (it was removed and written again in two edits).
-        statsPrefs?.edit { putStringSet(KEY_EXCLUDED, HashSet(apps)) }
+        AppPrefs.saveExcludedPackages(requireContext(), apps)
 
         // Apply the exclusion to the overlay right away.
         NotificationListener.refreshNow()

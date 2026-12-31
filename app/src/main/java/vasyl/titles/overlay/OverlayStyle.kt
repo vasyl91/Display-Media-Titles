@@ -8,8 +8,8 @@ import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.view.Display
 import androidx.core.content.edit
+import vasyl.titles.helpers.CustomFont
 import vasyl.titles.helpers.MarqueeDrawView
-import java.io.File
 import kotlin.math.roundToInt
 
 /**
@@ -23,7 +23,8 @@ class OverlayStyle private constructor(
     val size: Int,
     val typeface: Int,
     val outlined: Boolean,
-    val ttfFile: File?,
+    /** The user's own font, with a typeface; null for one of the system's. */
+    val font: CustomFont.Font?,
     val ttfOffset: Float,
     val textColor: Int,
     val bgColor: Int,
@@ -37,23 +38,20 @@ class OverlayStyle private constructor(
         view.setTextColor(textColor)
         view.setTextSizeSp(size.toFloat())
         view.setBgColorInt(bgColor, 0f)
-        if (ttfFile != null) {
-            view.setTypefaceFile(ttfFile)
+        view.setCustomTypeface(font?.typeface)
+        if (font != null) {
             view.translationY = ttfOffset
         } else {
-            view.setTypefaceFile(null)
             view.setTypefaceMode(typeface)
         }
         view.setOutlined(outlined)
     }
 
     companion object {
-        const val PREFS = "savedPrefs"
         const val PREF_MATCH_BACKGROUND = "match_background"
 
         /** "Outlined" used to be a typeface of its own. */
         private const val LEGACY_TYPEFACE_OUTLINED = 4
-        private const val TYPEFACE_TTF = 3
 
         fun read(context: Context, prefs: SharedPreferences): OverlayStyle {
             val size = prefs.getInt("size", 16)
@@ -64,12 +62,15 @@ class OverlayStyle private constructor(
                 outlined = true
                 prefs.edit { putInt("typeface", 0).putBoolean("typeface_outlined", true) }
             }
-            var ttfFile: File? = null
-            if (typeface == TYPEFACE_TTF) {
-                ttfFile = prefs.getString("typeface_ttf", null)?.let(::File)?.takeIf { it.isFile }
-                if (ttfFile == null) {
+            var font: CustomFont.Font? = null
+            if (typeface == CustomFont.TYPEFACE_TTF) {
+                val path = prefs.getString(CustomFont.PREF_PATH, null)
+                val loaded = CustomFont.of(path)
+                font = loaded?.takeIf { it.typeface != null }
+                if (font == null) {
                     typeface = 0
-                    prefs.edit { putInt("typeface", 0) }
+                    // Only a font known to be gone is given up, not one that is not loaded.
+                    if (path == null || loaded != null) prefs.edit { putInt("typeface", 0) }
                 }
             }
             val ttfUp = prefs.getInt("ttf_up", 0)
@@ -77,7 +78,7 @@ class OverlayStyle private constructor(
 
             val statusBarHeight = statusBarHeight(context)
             var height = when {
-                ttfFile != null -> statusBarHeight + size * 2.5f
+                font != null -> statusBarHeight + size * 2.5f
                 size > 22 -> (statusBarHeight + size).toFloat()
                 else -> statusBarHeight.toFloat()
             }.roundToInt().coerceAtLeast(1)
@@ -85,7 +86,7 @@ class OverlayStyle private constructor(
             val position = readPosition(context, prefs)
             if (position.isFree) {
                 // Away from the status bar its height says nothing: the line of text has to fit.
-                height = maxOf(height, MarqueeDrawView.lineHeight(context, size.toFloat(), typeface, ttfFile))
+                height = maxOf(height, MarqueeDrawView.lineHeight(context, size.toFloat(), typeface, font?.typeface))
             }
             val screen = screenSize(context)
             return OverlayStyle(
@@ -94,7 +95,7 @@ class OverlayStyle private constructor(
                 size = size,
                 typeface = typeface,
                 outlined = outlined,
-                ttfFile = ttfFile,
+                font = font,
                 ttfOffset = when {
                     ttfDown > 0 -> ttfDown.toFloat()
                     ttfUp > 0 -> -ttfUp.toFloat()

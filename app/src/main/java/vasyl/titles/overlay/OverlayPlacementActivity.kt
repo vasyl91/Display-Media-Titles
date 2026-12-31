@@ -13,6 +13,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import vasyl.titles.AppPrefs
 import vasyl.titles.NotificationListener
 import vasyl.titles.R
 
@@ -32,6 +33,11 @@ class OverlayPlacementActivity : AppCompatActivity() {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+        // At once, unless the system brought this screen back in a new process.
+        AppPrefs.whenLoaded { if (!isDestroyed) showEditor() }
+    }
+
+    private fun showEditor() {
         setContentView(R.layout.activity_overlay_placement)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -52,7 +58,7 @@ class OverlayPlacementActivity : AppCompatActivity() {
         repeatWhileHeld(findViewById(R.id.placement_down)) { canvas.step(0, 1) }
         repeatWhileHeld(findViewById(R.id.placement_right)) { canvas.step(1, 0) }
         findViewById<View>(R.id.placement_default).setOnClickListener {
-            OverlayStyle.resetPosition(this, getSharedPreferences(OverlayStyle.PREFS, MODE_PRIVATE))
+            OverlayStyle.resetPosition(this, AppPrefs.main(this))
             canvas.reload()
         }
         findViewById<View>(R.id.placement_confirm).setOnClickListener { finish() }
@@ -70,7 +76,7 @@ class OverlayPlacementActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        canvas.post { canvas.reload() } // the other orientation has a place of its own
+        if (::canvas.isInitialized) canvas.post { canvas.reload() } // the other orientation has a place of its own
     }
 
     /** One pixel per press; held down, it goes on. */

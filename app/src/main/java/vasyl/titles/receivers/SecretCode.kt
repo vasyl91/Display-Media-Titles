@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.telephony.TelephonyManager
 import androidx.core.content.edit
+import vasyl.titles.AppPrefs
 import vasyl.titles.AppWaker
 
 /**
@@ -26,9 +27,13 @@ class SecretCode : BroadcastReceiver() {
         if (now - lastHandledAt < DUPLICATE_WINDOW_MS) return
         lastHandledAt = now
 
-        context.getSharedPreferences("savedPrefs", Context.MODE_PRIVATE).edit { putBoolean("UI", true) }
-        // NEW_TASK | CLEAR_TOP | SINGLE_TOP: an open settings screen is brought to the front.
-        AppWaker.openSettings(context)
+        val pending = goAsync()
+        AppPrefs.whenLoaded {
+            AppPrefs.main(context).edit { putBoolean("UI", true) }
+            // NEW_TASK | CLEAR_TOP | SINGLE_TOP: an open settings screen is brought to the front.
+            AppWaker.openSettings(context)
+            pending.finish()
+        }
     }
 
     private companion object {

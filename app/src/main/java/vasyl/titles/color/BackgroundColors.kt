@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import vasyl.titles.helpers.MarqueeDrawView
+import vasyl.titles.helpers.MarqueeInk
 import java.nio.ByteBuffer
 
 /**
@@ -22,16 +23,22 @@ import java.nio.ByteBuffer
  * ([TextContrast]).
  *
  * Rules:
- * - It looks twice a second ([INTERVAL_MS]), less often where a look takes long, so that it never
- *   uses more than a tenth of the time. Nothing is read while the screen is off or no title is
- *   shown.
+ * - It looks six times a second ([INTERVAL_MS]), less often where a look takes long: it rests at
+ *   least as long as it worked ([pauseAfter]). Nothing is read while the screen is off or no title
+ *   is shown.
+ * - The colours belong to places on the screen, not to letters: while the text scrolls, a letter
+ *   takes the colour of the place it is at (MarqueeDrawView.setSliceColors), so it can be read on
+ *   the way too. Where the letters of a scrolling text were in the picture is worked out from the
+ *   time it was taken ([MarqueeInk]).
  * - Nothing is kept or stored but the colours: a new title starts with the last ones, so a track
  *   that starts does not flash in the wrong colour first.
  * - A reader that stopped working is opened again after [RETRY_MS]; the title goes back to the
  *   user's colour meanwhile.
  * - The reader stays open for [IDLE_CLOSE_MS] after the title went: a pause does not start a new
  *   root process (and root's own notice about it).
- * - The screen is read on a thread of its own; everything else runs on the main thread.
+ * - The screen is read and the colours are worked out on a thread of its own, from an unchanging
+ *   copy of what the title draws ([Look]). The main thread only takes that copy and sets the
+ *   colours.
  */
 class BackgroundColors(private val context: Context) {
 
@@ -43,8 +50,11 @@ class BackgroundColors(private val context: Context) {
     private var watch: Watch? = null
     private var lastColors: IntArray? = null
     private var lastOwnColor = 0
-    private var ink: Bitmap? = null
     private var thread: HandlerThread? = null
+
+    // the thread's only: kept from one look to the next
+    private var letters: Bitmap? = null
+    private var lettersAlpha = ByteArray(0)
 
     @Volatile private var reader: ScreenReader? = null // opened on the thread, closed on either
 
@@ -96,65 +106,83 @@ class BackgroundColors(private val context: Context) {
 
         private fun look() {
             if (stopped) return
-            val look = if (power?.isInteractive == false) null else lookOf(view)
+            val look = lookOf(view)
             if (look == null) {
-                lookAfter(INTERVAL_MS)
+                lookAfter(IDLE_INTERVAL_MS)
                 return
             }
-            worker.post { read(look) }
+            val shown = lastColors
+            worker.post { read(look, shown) }
         }
 
-        /** Worker thread. */
-        private fun read(look: Look) {
+        /** Reads the screen and picks the colours; [shown] are the ones on it. Worker thread. */
+        private fun read(look: Look, shown: IntArray?) {
             if (stopped) return
             val from = SystemClock.uptimeMillis()
+            if (power?.isInteractive == false) {
+                main.post { lookAfter(IDLE_INTERVAL_MS) }
+                return
+            }
             val current = reader ?: ScreenReader.open(context)?.also { reader = it }
             val result = if (ScreenReader.isAllowed(context)) current?.read(look.screen) else null
-            val to = SystemClock.uptimeMillis()
             if (result == null) {
                 current?.close()
                 if (reader === current) reader = null
+                main.post { onUnreadable() }
+                return
             }
-            main.post {
-                if (stopped) return@post
-                if (result == null) {
-                    Log.d(TAG, "the screen cannot be read, the title has its own colour")
-                    lastColors = null
-                    view.setSliceColors(null)
-                    lookAfter(RETRY_MS)
-                    return@post
-                }
-                result.pixels?.let { colour(look, it, from, to) }
-                val pause = if (result.slow) SLOW_INTERVAL_MS else INTERVAL_MS
-                lookAfter(maxOf(pause, (to - from) * REST_FACTOR))
+            val colors = result.pixels?.let { pixels ->
+                val taken = result.takenBy.takeIf { it > 0 } ?: SystemClock.uptimeMillis()
+                colorsOf(look, pixels, from, taken, shown)
             }
+            val took = SystemClock.uptimeMillis() - from
+            main.post { onRead(look, colors, pauseAfter(took, result.slow)) }
         }
 
-        private fun colour(look: Look, pixels: ScreenPixels, fromMs: Long, toMs: Long) {
-            if (look != lookOf(view)) return // moved or turned meanwhile
-            val slices = TextContrast.sliceCount(look.screen.width, view.lineHeight)
-            // What is on screen was drawn a frame before the screenshot.
-            val letters = inkOf(look, pixels, fromMs - FRAME_MS, toMs)
+        private fun onUnreadable() {
+            if (stopped) return
+            Log.d(TAG, "the screen cannot be read, the title has its own colour")
+            lastColors = null
+            view.setSliceColors(null)
+            lookAfter(RETRY_MS)
+        }
+
+        private fun onRead(look: Look, colors: IntArray?, pauseMs: Long) {
+            if (stopped) return
+            // Moved, turned, or another text meanwhile: what was seen is not under this title.
+            if (colors != null && look == lookOf(view)) {
+                lastColors = colors
+                view.setSliceColors(colors)
+            }
+            lookAfter(pauseMs)
+        }
+
+        private fun colorsOf(
+            look: Look, pixels: ScreenPixels, fromMs: Long, toMs: Long, shown: IntArray?,
+        ): IntArray {
+            val slices = TextContrast.sliceCount(look.screen.width, look.lineHeight)
+            // What is on screen was drawn a frame or two before the screenshot.
+            val letters = lettersOf(look, pixels, fromMs - FRAMES_MS, toMs)
             val backgrounds = BackgroundSlices.find(pixels, letters, slices, SAMPLES)
-            val colors = TextContrast.choose(backgrounds, lastColors, ownColor, SAMPLES)
-            if (!colors.contentEquals(lastColors)) {
+            val colors = TextContrast.choose(backgrounds, shown, ownColor, SAMPLES)
+            if (!colors.contentEquals(shown)) {
                 Log.d(TAG, "on ${hex(backgrounds)} the title is ${hex(colors)}")
             }
-            lastColors = colors
-            view.setSliceColors(colors)
+            return colors
         }
 
         /** Where the letters are, for each of [pixels]. */
-        private fun inkOf(look: Look, pixels: ScreenPixels, fromMs: Long, toMs: Long): BooleanArray {
+        private fun lettersOf(look: Look, pixels: ScreenPixels, fromMs: Long, toMs: Long): BooleanArray {
             val width = look.screen.width
             val height = look.screen.height
-            val bitmap = ink?.takeIf { it.width == width && it.height == height }
-                ?: Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8).also { ink = it }
+            val bitmap = letters?.takeIf { it.width == width && it.height == height }
+                ?: Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8).also { letters = it }
             bitmap.eraseColor(0)
             val canvas = Canvas(bitmap)
             canvas.translate(look.viewLeft.toFloat() - look.screen.left, look.viewTop.toFloat() - look.screen.top)
-            view.drawInk(canvas, fromMs, toMs)
-            val alpha = ByteArray(bitmap.rowBytes * height)
+            look.ink.draw(canvas, fromMs, toMs)
+            val size = bitmap.rowBytes * height
+            val alpha = lettersAlpha.takeIf { it.size == size } ?: ByteArray(size).also { lettersAlpha = it }
             bitmap.copyPixelsToBuffer(ByteBuffer.wrap(alpha))
             val step = ScreenPixels.step(width, height)
             return BooleanArray(pixels.argb.size) { at ->
@@ -165,8 +193,13 @@ class BackgroundColors(private val context: Context) {
         }
     }
 
-    /** What is looked at: a part of the screen, and where the view lies. */
-    private data class Look(val screen: ScreenRegion, val viewLeft: Int, val viewTop: Int)
+    /**
+     * What is looked at: a part of the screen, where the view lies and what it draws, all as it is
+     * at one moment. Never changed, so the worker needs nothing of the view.
+     */
+    private data class Look(
+        val screen: ScreenRegion, val viewLeft: Int, val viewTop: Int, val lineHeight: Int, val ink: MarqueeInk,
+    )
 
     /** The line of text of [view] and a little above and below it, as far as it is on the screen. */
     private fun lookOf(view: MarqueeDrawView): Look? {
@@ -182,7 +215,7 @@ class BackgroundColors(private val context: Context) {
         val right = (at[0] + view.width).coerceAtMost(size.x)
         val bottom = (at[1] + view.lineHeight + EDGE_PX).coerceAtMost(size.y)
         val screen = ScreenRegion(left, top, right - left, bottom - top, size.x, size.y, display.rotation)
-        return if (screen.isValid) Look(screen, at[0], at[1]) else null
+        return if (screen.isValid) Look(screen, at[0], at[1], view.lineHeight, view.ink()) else null
     }
 
     /** Neighbours of one colour are written once. */
@@ -191,17 +224,24 @@ class BackgroundColors(private val context: Context) {
 
     private fun hex(color: Int): String = "#%06X".format(color and 0xFFFFFF)
 
-    private companion object {
-        const val TAG = "DmtBackground"
+    internal companion object {
+        private const val TAG = "DmtBackground"
         /** Backgrounds taken from each slice of the line. */
-        const val SAMPLES = 5
-        const val FIRST_LOOK_MS = 60L
-        const val INTERVAL_MS = 500L
+        private const val SAMPLES = 5
+        private const val FIRST_LOOK_MS = 60L
+        /** From one look to the next: six a second. */
+        const val INTERVAL_MS = 1_000L / 6
+        /** Screenshots by "screencap" start a process each. */
         const val SLOW_INTERVAL_MS = 1_500L
-        const val RETRY_MS = 15_000L
-        const val IDLE_CLOSE_MS = 60_000L
-        const val REST_FACTOR = 9L
-        const val FRAME_MS = 34L
-        const val EDGE_PX = 3
+        /** The screen is off, or the title is not to be seen. */
+        private const val IDLE_INTERVAL_MS = 500L
+        private const val RETRY_MS = 15_000L
+        private const val IDLE_CLOSE_MS = 60_000L
+        private const val FRAMES_MS = 34L
+        private const val EDGE_PX = 3
+
+        /** The time from the end of a look that took [tookMs] to the next one. Unit tested. */
+        fun pauseAfter(tookMs: Long, slow: Boolean): Long =
+            maxOf((if (slow) SLOW_INTERVAL_MS else INTERVAL_MS) - tookMs, tookMs)
     }
 }

@@ -7,7 +7,7 @@ import kotlin.system.exitProcess
 
 /**
  * [ScreenGrab] as a root process, started with app_process (see [RootScreenReader]). One process
- * serves the whole time a title is on screen, so root is asked for once and not every half second.
+ * serves the whole time a title is on screen, so root is asked for once and not for every look.
  *
  * Rules:
  * - It only answers regions with their pixels: seven ints in; out the width, the height, 1 when
