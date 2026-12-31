@@ -21,6 +21,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.media.MediaMetadata
@@ -35,6 +36,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.util.Log
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -248,7 +250,8 @@ class NotificationListener : NotificationListenerService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs: SharedPreferences by lazy { AppPrefs.main(this) }
-    private val windowManager: WindowManager by lazy { getSystemService(WindowManager::class.java) }
+    /** What the title's window is made from, and for which [overlayType]; see [windowContext]. */
+    private var windowContext: Pair<Int, Context>? = null
     private val defaultCover: Bitmap by lazy { createDefaultCover() }
 
     private var scope: CoroutineScope? = null
@@ -1264,6 +1267,32 @@ class NotificationListener : NotificationListenerService() {
     }
 
     /**
+     * The context for the title's window and its view. Android 12 and later want one made for the
+     * type of the window: the app's own knows nothing of the display area the window lies in
+     * (StrictMode, IncorrectContextUseViolation). It is kept, as the system gives an app only a
+     * limited number of them.
+     */
+    private fun windowContext(): Context {
+        val type = overlayType
+        windowContext?.let { (madeFor, context) -> if (madeFor == type) return context }
+        val display = getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+        val context = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && display != null) {
+            try {
+                applicationContext.createWindowContext(display, type, null)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "No window context, the app's own is used", e)
+                applicationContext
+            }
+        } else {
+            applicationContext
+        }
+        windowContext = type to context
+        return context
+    }
+
+    private fun windowManager(): WindowManager = windowContext().getSystemService(WindowManager::class.java)
+
+    /**
      * Puts [text] with [style] on screen, replacing whatever overlay is shown.
      * @return true if exactly this is on screen afterwards
      */
@@ -1299,7 +1328,7 @@ class NotificationListener : NotificationListenerService() {
         }
         removeWindowView()
 
-        val view = MarqueeDrawView(applicationContext).apply {
+        val view = MarqueeDrawView(windowContext()).apply {
             setText(text)
             style.applyTo(this)
             enableScroll(true)
@@ -1310,7 +1339,7 @@ class NotificationListener : NotificationListenerService() {
         }
 
         return try {
-            windowManager.addView(view, params)
+            windowManager().addView(view, params)
             overlayView = view
             overlayParams = params
             overlaySpec = spec
@@ -1364,7 +1393,7 @@ class NotificationListener : NotificationListenerService() {
         Privileges.applyOverlayTouchMode(this, params, privileged)
         if (params.alpha == before) return
         try {
-            windowManager.updateViewLayout(view, params)
+            windowManager().updateViewLayout(view, params)
             overlaySpec = overlaySpec?.copy(alpha = params.alpha) // the next title keeps this window
             Log.i(TAG, "Overlay opacity $before -> ${params.alpha}: limit ${if (full) "full" else "below 1"}")
         } catch (e: RuntimeException) {
@@ -1385,7 +1414,7 @@ class NotificationListener : NotificationListenerService() {
         backgroundColors.stop()
         OverlayAlpha.onWindowHidden(this)
         try {
-            windowManager.removeViewImmediate(view)
+            windowManager().removeViewImmediate(view)
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "Overlay was not attached", e)
         } catch (e: RuntimeException) {
